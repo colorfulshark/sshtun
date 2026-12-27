@@ -6,6 +6,7 @@ use russh::keys::agent::client::AgentClient;
 use russh::keys::{PrivateKeyWithHashAlg, load_secret_key};
 use tracing::debug;
 
+use crate::credentials::{resolve_optional_secret, resolve_secret};
 use crate::error::{CoreError, CoreResult};
 use crate::models::{AuthMethod, HostConfig};
 use crate::ssh::handler::SshClientHandler;
@@ -21,7 +22,8 @@ pub async fn authenticate_session(
             passphrase,
         } => {
             let expanded = shellexpand::tilde(key_path);
-            let secret_key = load_secret_key(expanded.as_ref(), passphrase.as_deref())?;
+            let resolved_passphrase = resolve_optional_secret(passphrase.as_deref())?;
+            let secret_key = load_secret_key(expanded.as_ref(), resolved_passphrase.as_deref())?;
             let rsa_hash = if secret_key.algorithm().is_rsa() {
                 handle
                     .best_supported_rsa_hash()
@@ -46,8 +48,9 @@ pub async fn authenticate_session(
             }
         }
         AuthMethod::Password { password } => {
+            let resolved_password = resolve_secret(password)?;
             let res = handle
-                .authenticate_password(&host.username, password)
+                .authenticate_password(&host.username, &resolved_password)
                 .await?;
             if res.success() {
                 debug!(host = %host.id, user = %host.username, "Authenticated with password");

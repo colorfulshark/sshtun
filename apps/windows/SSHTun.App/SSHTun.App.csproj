@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>SSHTun.App</RootNamespace>
+    <AssemblyName>SSHTun.App</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\sshtun.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultPageItems>true</EnableDefaultPageItems>
+    <!-- NativeAOT friendly defaults (publish with -p:PublishAot=true for standalone native binary) -->
+    <PublishAot Condition="'$(PublishAot)' == ''">false</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250401001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SSHTun.Core\SSHTun.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\sshtun.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Copy companion Rust sshtun.exe alongside SSHTun.App.exe when built in workspace -->
+  <Target Name="CopyCompanionDaemon" AfterTargets="Build">
+    <PropertyGroup>
+      <_ReleaseDaemon>$(MSBuildThisFileDirectory)..\..\..\target\release\sshtun.exe</_ReleaseDaemon>
+      <_DebugDaemon>$(MSBuildThisFileDirectory)..\..\..\target\debug\sshtun.exe</_DebugDaemon>
+      <_SelectedDaemon Condition="Exists('$(_ReleaseDaemon)')">$(_ReleaseDaemon)</_SelectedDaemon>
+      <_SelectedDaemon Condition="'$(_SelectedDaemon)' == '' and Exists('$(_DebugDaemon)')">$(_DebugDaemon)</_SelectedDaemon>
+    </PropertyGroup>
+    <Copy Condition="'$(_SelectedDaemon)' != ''" SourceFiles="$(_SelectedDaemon)" DestinationFiles="$(OutputPath)sshtun.exe" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

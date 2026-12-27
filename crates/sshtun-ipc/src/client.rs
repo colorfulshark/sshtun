@@ -16,8 +16,9 @@ use crate::protocol::{
     HostListResult, HostUpsertParams, IdParam, ImportSshConfigParams, ImportSshConfigResult,
     IpcEvent, LogsTailParams, LogsTailResult, OkResult, PingResult, PreviewSshConfigParams,
     ProbePortParams, ProbePortResult, RespondChallengeParams, RespondChallengeResult, RpcRequest,
-    RpcResponse, ServerMessage, SubscribeEventsParams, TunnelControlParams, TunnelControlResult,
-    TunnelListResult, TunnelUpsertParams, VersionResult,
+    RpcResponse, ServerMessage, SubscribeEventsParams, TriggerReconnectParams,
+    TriggerReconnectResult, TunnelControlParams, TunnelControlResult, TunnelListResult,
+    TunnelUpsertParams, VersionResult,
 };
 use crate::transport::{self, IpcStream};
 
@@ -144,6 +145,17 @@ impl IpcClient {
                 bind_addr: bind_addr.to_string(),
                 port,
             },
+        )
+        .await
+    }
+
+    pub async fn trigger_reconnect(
+        &self,
+        reason: Option<String>,
+    ) -> IpcResult<TriggerReconnectResult> {
+        self.call(
+            "system.trigger_reconnect",
+            &TriggerReconnectParams { reason },
         )
         .await
     }

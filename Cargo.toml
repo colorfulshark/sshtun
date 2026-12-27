@@ -52,6 +52,7 @@ ratatui = "0.30"
 crossterm = "0.29"
 sd-notify = "0.5"
 nix = { version = "0.31", features = ["user", "signal", "fs"] }
+windows-sys = "0.61"
 gtk4 = { version = "0.11", features = ["v4_14"] }
 libadwaita = { version = "0.9", features = ["v1_5"] }
 ksni = { version = "0.4", features = ["tokio"] }

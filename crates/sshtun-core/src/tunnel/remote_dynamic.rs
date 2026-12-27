@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 use crate::acl::{CidrAcl, Socks5Target};
+use crate::credentials::resolve_secret;
 use crate::error::{CoreError, CoreResult};
 use crate::models::Socks5Auth;
 use crate::socks5::{Socks5Connector, serve_socks5_connection};
@@ -65,6 +66,14 @@ pub async fn run_remote_dynamic(
     cancel: CancellationToken,
     ready_tx: oneshot::Sender<u16>,
 ) -> CoreResult<()> {
+    let auth = match auth {
+        Some(a) => Some(Socks5Auth {
+            username: a.username,
+            password: resolve_secret(&a.password)?,
+        }),
+        None => None,
+    };
+
     let (actual_port, mut incoming_rx) = transport
         .start_remote_forward(&remote_bind, remote_port)
         .await?;

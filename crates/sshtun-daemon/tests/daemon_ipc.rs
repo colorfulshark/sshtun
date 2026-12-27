@@ -10,10 +10,29 @@ use sshtun_daemon::{DaemonConfig, start_daemon};
 use sshtun_ipc::{ConflictPolicy, IpcClient, IpcEvent, SubscribeEventsParams};
 use tokio::sync::broadcast;
 
+fn test_ipc_endpoint(tmp: &tempfile::TempDir, name: &str) -> String {
+    #[cfg(windows)]
+    {
+        let _ = tmp;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!(r"\\.\pipe\sshtun-test-{name}-{}-{nanos}", std::process::id())
+    }
+    #[cfg(not(windows))]
+    {
+        tmp.path()
+            .join(format!("{name}.sock"))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 #[tokio::test]
 async fn daemon_full_rpc_lifecycle_and_config_import() {
     let tmp = tempfile::tempdir().unwrap();
-    let sock = tmp.path().join("daemon.sock").to_string_lossy().into_owned();
+    let sock = test_ipc_endpoint(&tmp, "daemon");
     let db = tmp.path().join("sshtun.db");
 
     let daemon = start_daemon(DaemonConfig {
@@ -174,15 +193,29 @@ async fn daemon_full_rpc_lifecycle_and_config_import() {
         .unwrap();
     assert_eq!(imp_rename.imported_hosts, vec!["imported-box-2"]);
 
-    // 5. Logs tail
+    // 5. Trigger reconnect (OS wake-from-sleep / network change hook) & logs tail
+    let wakeup = client
+        .trigger_reconnect(Some("power_resume".into()))
+        .await
+        .unwrap();
+    assert!(wakeup.triggered);
+    assert_eq!(wakeup.reason, "power_resume");
+
     let logs = client.logs_tail(None, 20).await.unwrap();
     assert!(!logs.logs.is_empty());
+    assert!(
+        logs.logs
+            .iter()
+            .any(|l| l.message.contains("power_resume")),
+        "expected wakeup reconnect audit log entry"
+    );
 
     // 6. Shutdown via RPC removes socket cleanly
     client.shutdown().await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(5), daemon.join_handle)
         .await
         .unwrap();
+    #[cfg(not(windows))]
     assert!(!std::path::Path::new(&sock).exists());
 }
 
@@ -237,7 +270,7 @@ async fn challenge_broker_broadcasts_and_dismisses_other_clients() {
 #[tokio::test]
 async fn event_subscription_pushes_realtime_metrics() {
     let tmp = tempfile::tempdir().unwrap();
-    let sock = tmp.path().join("ev.sock").to_string_lossy().into_owned();
+    let sock = test_ipc_endpoint(&tmp, "ev");
     let db = tmp.path().join("ev.db");
 
     let daemon = start_daemon(DaemonConfig {

@@ -14,10 +14,11 @@ use uuid::Uuid;
 
 use crate::acl::CidrAcl;
 use crate::config::toml_io::DeclarativeConfig;
+use crate::credentials::{delete_secret, is_keyring_reference};
 use crate::error::{CoreError, CoreResult};
 use crate::host_key::HostKeyChallengeHandler;
 use crate::models::{
-    CoreEvent, HostConfig, HostTestResult, LogLevel, ReconnectConfig, TunnelConfig,
+    AuthMethod, CoreEvent, HostConfig, HostTestResult, LogLevel, ReconnectConfig, TunnelConfig,
     TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
 };
 use crate::ssh::pool::SshSessionPool;
@@ -125,7 +126,22 @@ impl TunnelManager {
         if let Some(st) = &self.store {
             st.delete_host(host_id)?;
         }
-        Ok(self.hosts.write().await.remove(host_id).is_some())
+        let removed = self.hosts.write().await.remove(host_id);
+        if let Some(ref host) = removed {
+            match &host.auth {
+                AuthMethod::Password { password } if is_keyring_reference(password) => {
+                    let _ = delete_secret(password);
+                }
+                AuthMethod::PrivateKey {
+                    passphrase: Some(pp),
+                    ..
+                } if is_keyring_reference(pp) => {
+                    let _ = delete_secret(pp);
+                }
+                _ => {}
+            }
+        }
+        Ok(removed.is_some())
     }
 
     /// Add or update a tunnel configuration.

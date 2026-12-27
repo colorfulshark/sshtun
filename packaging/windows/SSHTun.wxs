@@ -1,0 +1,75 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="SSHTun"
+    Manufacturer="SSHTun Contributors"
+    Version="$(var.ProductVersion)"
+    UpgradeCode="9A87E32C-6F44-4B73-9C4E-1F7A21A90D52"
+    Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="SSHTunAppIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="SSHTunAppIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/sshtun/sshtun" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="SSHTun" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="SSHTun" />
+    </StandardDirectory>
+
+    <!-- All published WinUI 3 NativeAOT assets + companion sshtun.exe CLI/Daemon -->
+    <ComponentGroup Id="ProductFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**" />
+    </ComponentGroup>
+
+    <!-- Register installation directory into system PATH so `sshtun` CLI is available everywhere -->
+    <Component Id="PathEnvironmentComponent" Directory="INSTALLFOLDER" Guid="6D4B2358-2C4B-4E91-9A2D-C4021E24A811">
+      <Environment
+        Id="SSHTunPathEnv"
+        Name="PATH"
+        Value="[INSTALLFOLDER]"
+        Permanent="no"
+        Part="last"
+        Action="set"
+        System="yes" />
+    </Component>
+
+    <!-- Start Menu shortcut -->
+    <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="8E51A1C4-0D9E-464A-B87C-73486B431F22">
+      <Shortcut
+        Id="SSHTunStartMenuShortcut"
+        Name="SSHTun"
+        Description="SSHTun Cross-Platform SSH Tunnel Manager"
+        Target="[INSTALLFOLDER]SSHTun.App.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="SSHTunAppIcon.ico" />
+      <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\SSHTun" Name="StartMenuShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Optional launch-at-sign-in registry entry (minimized to system tray) -->
+    <Component Id="AutoStartComponent" Directory="INSTALLFOLDER" Guid="B29433E1-8573-4F24-96D1-5C87B1F94E33">
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\Microsoft\Windows\CurrentVersion\Run"
+        Name="SSHTun"
+        Type="string"
+        Value="&quot;[INSTALLFOLDER]SSHTun.App.exe&quot; --minimized"
+        KeyPath="yes" />
+    </Component>
+
+    <Feature Id="MainFeature" Title="SSHTun Desktop &amp; CLI" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="ProductFiles" />
+      <ComponentRef Id="PathEnvironmentComponent" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+    </Feature>
+
+    <Feature Id="AutoStartFeature" Title="Launch SSHTun at Windows Sign-In" Level="1">
+      <ComponentRef Id="AutoStartComponent" />
+    </Feature>
+  </Package>
+</Wix>

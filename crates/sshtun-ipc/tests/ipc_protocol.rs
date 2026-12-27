@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use sshtun_ipc::framing::{read_json_frame, write_json_frame};
@@ -37,6 +38,7 @@ fn ipc_json_schema_exports_complete_catalog() {
     assert!(defs.contains_key("IpcEvent"));
     assert!(defs.contains_key("RpcRequest"));
     assert!(defs.contains_key("RpcResponse"));
+    assert!(defs.contains_key("TriggerReconnectResult"));
 }
 
 #[cfg(unix)]
@@ -54,5 +56,28 @@ async fn unix_listener_enforces_0600_and_peercred() {
     let _client = sshtun_ipc::transport::connect(sock_path.to_str().unwrap())
         .await
         .unwrap();
+    let _server = accept_task.await.unwrap().unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_listener_enforces_sddl_and_accepts_client() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let pipe = format!(
+        r"\\.\pipe\sshtun-ipc-proto-test-{}-{nanos}",
+        std::process::id()
+    );
+    let listener = IpcListener::bind(&pipe, PeerAuthPolicy::user_only()).unwrap();
+    let sddl = listener.inspect_dacl_sddl().await.unwrap();
+    let sid = sshtun_ipc::transport::current_windows_user_sid().unwrap();
+    assert!(sddl.starts_with("D:P"));
+    assert!(sddl.contains(";;;SY)"));
+    assert!(sddl.contains(&format!(";;;{sid})")));
+
+    let accept_task = tokio::spawn(async move { listener.accept().await });
+    let _client = sshtun_ipc::transport::connect(&pipe).await.unwrap();
     let _server = accept_task.await.unwrap().unwrap();
 }

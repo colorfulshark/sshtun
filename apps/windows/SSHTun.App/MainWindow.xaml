@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="SSHTun.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="SSHTun — SSH Tunnel Manager">
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Mica TitleBar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,14,0" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <FontIcon Grid.Column="0" Glyph="&#xE839;" FontSize="15" VerticalAlignment="Center" />
+            <TextBlock
+                Grid.Column="1"
+                Text="SSHTun"
+                FontWeight="SemiBold"
+                FontSize="13"
+                VerticalAlignment="Center" />
+            <TextBlock
+                x:Name="TitleDaemonBadge"
+                Grid.Column="2"
+                Text="Connecting to daemon…"
+                Opacity="0.7"
+                FontSize="12"
+                VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Main NavigationSplitView (Left Group Nav + Central Live Tunnels + Bottom Log Drawer) -->
+        <NavigationView
+            x:Name="MainNavView"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            OpenPaneLength="248"
+            PaneDisplayMode="Left"
+            SelectionChanged="MainNavView_SelectionChanged">
+
+            <NavigationView.MenuItems>
+                <NavigationViewItemHeader Content="TUNNEL VIEWS" />
+                <NavigationViewItem x:Name="NavAll" Content="All Tunnels" Tag="view:all" IsSelected="True">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="List" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="L-R  Local Forward" Tag="mode:l-r">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Forward" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="R-L  Remote Forward" Tag="mode:r-l">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Back" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="-D   Local SOCKS5" Tag="mode:d">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Globe" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="-R   Reverse SOCKS5" Tag="mode:r-socks">
+                    <NavigationViewItem.Icon>
+                        <SymbolIcon Symbol="Sync" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemSeparator />
+                <NavigationViewItemHeader Content="SSH HOSTS" />
+            </NavigationView.MenuItems>
+
+            <NavigationView.PaneFooter>
+                <StackPanel Spacing="6" Padding="12,4,12,12">
+                    <Button
+                        x:Name="AddHostSidebarBtn"
+                        HorizontalAlignment="Stretch"
+                        Click="AddHostBtn_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <SymbolIcon Symbol="Add" />
+                            <TextBlock Text="Add SSH Host" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </NavigationView.PaneFooter>
+
+            <Grid Padding="16,10,16,12" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Top Command Toolbar -->
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button
+                        Grid.Column="0"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="NewTunnelBtn_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Add" />
+                            <TextBlock Text="New Tunnel" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Column="1" Click="ImportSshConfigBtn_Click" ToolTipService.ToolTip="Import hosts and tunnels from ~/.ssh/config">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Import" />
+                            <TextBlock Text="Import ~/.ssh/config" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Column="2" Click="StopAllBtn_Click" ToolTipService.ToolTip="Stop all running tunnels">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Stop" />
+                            <TextBlock Text="Stop All" />
+                        </StackPanel>
+                    </Button>
+
+                    <TextBox
+                        x:Name="SearchBox"
+                        Grid.Column="3"
+                        PlaceholderText="Filter tunnels by ID, host, or address…"
+                        TextChanged="SearchBox_TextChanged" />
+
+                    <ToggleButton
+                        x:Name="LogDrawerToggleBtn"
+                        Grid.Column="4"
+                        ToolTipService.ToolTip="Toggle Live Log Drawer"
+                        Checked="LogDrawerToggleBtn_Changed"
+                        Unchecked="LogDrawerToggleBtn_Changed">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE756;" FontSize="14" />
+                            <TextBlock Text="Logs" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <Button
+                        x:Name="ThemeToggleBtn"
+                        Grid.Column="5"
+                        Click="ThemeToggleBtn_Click"
+                        ToolTipService.ToolTip="Switch Light / Dark / System Theme">
+                        <FontIcon Glyph="&#xE793;" FontSize="14" />
+                    </Button>
+
+                    <Button
+                        x:Name="SettingsBtn"
+                        Grid.Column="6"
+                        Click="SettingsBtn_Click"
+                        ToolTipService.ToolTip="SSHTun Settings">
+                        <SymbolIcon Symbol="Setting" />
+                    </Button>
+                </Grid>
+
+                <!-- Daemon Connection / Status InfoBar -->
+                <InfoBar
+                    x:Name="ConnectionInfoBar"
+                    Grid.Row="1"
+                    IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Title="Daemon"
+                    Message="Connecting to local sshtun daemon over SDDL-protected Named Pipe…">
+                    <InfoBar.ActionButton>
+                        <Button Content="Retry Now" Click="RetryConnectBtn_Click" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+
+                <!-- Aggregate Live Stats Strip + Selected Host Action Strip -->
+                <Grid Grid.Row="2" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="StatsSummaryText"
+                        Grid.Column="0"
+                        Text="Active: 0/0  ·  Reconnecting: 0  ·  Errors: 0  ·  ↑ 0 B/s  ↓ 0 B/s"
+                        FontSize="12.5"
+                        Opacity="0.8"
+                        VerticalAlignment="Center" />
+                    <StackPanel
+                        x:Name="HostActionsPanel"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="6"
+                        Visibility="Collapsed">
+                        <Button Content="Test Host" Click="TestSelectedHostBtn_Click" />
+                        <Button Content="Edit Host" Click="EditSelectedHostBtn_Click" />
+                        <Button Content="Delete Host" Click="DeleteSelectedHostBtn_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Central Scrollable Tunnel List -->
+                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="TunnelCardsPanel" Spacing="8" Padding="0,0,4,4" />
+                </ScrollViewer>
+
+                <!-- Collapsible Bottom Live Log Drawer -->
+                <Border
+                    x:Name="LogDrawerBorder"
+                    Grid.Row="4"
+                    Visibility="Collapsed"
+                    BorderThickness="1"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="8"
+                    Padding="10">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="150" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0">
+                            <TextBlock
+                                Text="Live Daemon &amp; Tunnel Logs"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Opacity="0.8"
+                                VerticalAlignment="Center" />
+                            <Button
+                                Content="Clear"
+                                HorizontalAlignment="Right"
+                                Padding="10,2"
+                                Click="ClearLogsBtn_Click" />
+                        </Grid>
+                        <ScrollViewer x:Name="LogScrollViewer" Grid.Row="1">
+                            <TextBlock
+                                x:Name="LogTextBlock"
+                                FontFamily="Cascadia Mono, Consolas"
+                                FontSize="11.5"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

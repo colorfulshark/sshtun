@@ -1,0 +1,1661 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IpcSchemaCatalog",
+  "description": "Unified schema root referencing every IPC DTO for single-source-of-truth JSON Schema export.",
+  "type": "object",
+  "properties": {
+    "apply_toml_params": {
+      "$ref": "#/$defs/ApplyTomlParams"
+    },
+    "apply_toml_result": {
+      "$ref": "#/$defs/ApplyTomlResult"
+    },
+    "event": {
+      "$ref": "#/$defs/IpcEvent"
+    },
+    "export_toml_result": {
+      "$ref": "#/$defs/ExportTomlResult"
+    },
+    "host_list_result": {
+      "$ref": "#/$defs/HostListResult"
+    },
+    "host_test_result": {
+      "$ref": "#/$defs/HostTestResult"
+    },
+    "host_upsert_params": {
+      "$ref": "#/$defs/HostUpsertParams"
+    },
+    "import_ssh_config_params": {
+      "$ref": "#/$defs/ImportSshConfigParams"
+    },
+    "import_ssh_config_result": {
+      "$ref": "#/$defs/ImportSshConfigResult"
+    },
+    "logs_tail_params": {
+      "$ref": "#/$defs/LogsTailParams"
+    },
+    "logs_tail_result": {
+      "$ref": "#/$defs/LogsTailResult"
+    },
+    "notification": {
+      "$ref": "#/$defs/RpcNotification"
+    },
+    "ping_result": {
+      "$ref": "#/$defs/PingResult"
+    },
+    "preview_ssh_config_params": {
+      "$ref": "#/$defs/PreviewSshConfigParams"
+    },
+    "probe_port_params": {
+      "$ref": "#/$defs/ProbePortParams"
+    },
+    "probe_port_result": {
+      "$ref": "#/$defs/ProbePortResult"
+    },
+    "request": {
+      "$ref": "#/$defs/RpcRequest"
+    },
+    "respond_challenge_params": {
+      "$ref": "#/$defs/RespondChallengeParams"
+    },
+    "respond_challenge_result": {
+      "$ref": "#/$defs/RespondChallengeResult"
+    },
+    "response": {
+      "$ref": "#/$defs/RpcResponse"
+    },
+    "ssh_config_import_preview": {
+      "$ref": "#/$defs/SshConfigImportPreview"
+    },
+    "subscribe_events_params": {
+      "$ref": "#/$defs/SubscribeEventsParams"
+    },
+    "trigger_reconnect_params": {
+      "$ref": "#/$defs/TriggerReconnectParams"
+    },
+    "trigger_reconnect_result": {
+      "$ref": "#/$defs/TriggerReconnectResult"
+    },
+    "tunnel_control_params": {
+      "$ref": "#/$defs/TunnelControlParams"
+    },
+    "tunnel_control_result": {
+      "$ref": "#/$defs/TunnelControlResult"
+    },
+    "tunnel_list_result": {
+      "$ref": "#/$defs/TunnelListResult"
+    },
+    "tunnel_mode": {
+      "$ref": "#/$defs/TunnelMode"
+    },
+    "tunnel_upsert_params": {
+      "$ref": "#/$defs/TunnelUpsertParams"
+    },
+    "version_result": {
+      "$ref": "#/$defs/VersionResult"
+    }
+  },
+  "required": [
+    "request",
+    "response",
+    "notification",
+    "ping_result",
+    "version_result",
+    "probe_port_params",
+    "probe_port_result",
+    "trigger_reconnect_params",
+    "trigger_reconnect_result",
+    "host_upsert_params",
+    "host_list_result",
+    "host_test_result",
+    "tunnel_upsert_params",
+    "tunnel_list_result",
+    "tunnel_control_params",
+    "tunnel_control_result",
+    "preview_ssh_config_params",
+    "ssh_config_import_preview",
+    "import_ssh_config_params",
+    "import_ssh_config_result",
+    "apply_toml_params",
+    "apply_toml_result",
+    "export_toml_result",
+    "respond_challenge_params",
+    "respond_challenge_result",
+    "subscribe_events_params",
+    "logs_tail_params",
+    "logs_tail_result",
+    "tunnel_mode",
+    "event"
+  ],
+  "$defs": {
+    "ApplyTomlParams": {
+      "type": "object",
+      "properties": {
+        "prune": {
+          "type": "boolean",
+          "default": false
+        },
+        "start_auto": {
+          "type": "boolean",
+          "default": false
+        },
+        "toml": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toml"
+      ]
+    },
+    "ApplyTomlResult": {
+      "type": "object",
+      "properties": {
+        "hosts_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tunnels_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hosts_count",
+        "tunnels_count"
+      ]
+    },
+    "AuthMethod": {
+      "description": "Host authentication mechanism.",
+      "oneOf": [
+        {
+          "description": "Authenticate with an Ed25519 / ECDSA / RSA private key file.",
+          "type": "object",
+          "properties": {
+            "key_path": {
+              "type": "string"
+            },
+            "passphrase": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "private_key"
+            }
+          },
+          "required": [
+            "type",
+            "key_path"
+          ]
+        },
+        {
+          "description": "Authenticate with a username and password.",
+          "type": "object",
+          "properties": {
+            "password": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "password"
+            }
+          },
+          "required": [
+            "type",
+            "password"
+          ]
+        },
+        {
+          "description": "Authenticate via local SSH Agent (`SSH_AUTH_SOCK` on Unix or OpenSSH pipe on Windows).",
+          "type": "object",
+          "properties": {
+            "socket_path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "agent"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "ConflictPolicy": {
+      "type": "string",
+      "enum": [
+        "skip",
+        "overwrite",
+        "rename"
+      ]
+    },
+    "ExportTomlResult": {
+      "type": "object",
+      "properties": {
+        "toml": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toml"
+      ]
+    },
+    "HostConfig": {
+      "description": "Configuration for a target SSH host (or jump host).",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "$ref": "#/$defs/AuthMethod"
+        },
+        "connect_timeout_secs": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 15,
+          "minimum": 0
+        },
+        "host_key_policy": {
+          "$ref": "#/$defs/HostKeyPolicy",
+          "default": "accept-new"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keepalive": {
+          "$ref": "#/$defs/KeepaliveConfig",
+          "default": {
+            "interval_secs": 15,
+            "max_missed": 3
+          }
+        },
+        "known_hosts_path": {
+          "description": "Optional path to a `known_hosts` file; defaults to `~/.ssh/known_hosts`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 22,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "proxy_jump": {
+          "description": "Optional ID of an upstream jump host (`ProxyJump`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "hostname",
+        "username",
+        "auth"
+      ]
+    },
+    "HostKeyChallenge": {
+      "description": "Interactive TOFU host key verification challenge payload.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "challenge_id": {
+          "type": "string"
+        },
+        "fingerprint_sha256": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "public_key_openssh": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "challenge_id",
+        "host_id",
+        "hostname",
+        "port",
+        "algorithm",
+        "fingerprint_sha256",
+        "public_key_openssh"
+      ]
+    },
+    "HostKeyDecision": {
+      "description": "Decision returned by an interactive host key verifier.",
+      "oneOf": [
+        {
+          "description": "Accept for this session only without persisting to `known_hosts`.",
+          "type": "string",
+          "const": "accept_once"
+        },
+        {
+          "description": "Accept and persist into `known_hosts`.",
+          "type": "string",
+          "const": "accept_and_save"
+        },
+        {
+          "description": "Reject the connection.",
+          "type": "string",
+          "const": "reject"
+        }
+      ]
+    },
+    "HostKeyPolicy": {
+      "description": "Policy for verifying remote SSH server host keys (TOFU / known_hosts).",
+      "oneOf": [
+        {
+          "description": "Reject unknown or mismatched host keys.",
+          "type": "string",
+          "const": "strict"
+        },
+        {
+          "description": "Trust On First Use: accept unknown keys and persist them to `known_hosts`,\nbut reject any key that differs from an existing entry.",
+          "type": "string",
+          "const": "accept-new"
+        },
+        {
+          "description": "Delegate unknown host keys to the interactive `HostKeyChallengeHandler`.",
+          "type": "string",
+          "const": "interactive"
+        },
+        {
+          "description": "Accept any host key without verifying or recording (intended for ephemeral tests only).",
+          "type": "string",
+          "const": "insecure-accept-all"
+        }
+      ]
+    },
+    "HostListResult": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostConfig"
+          }
+        }
+      },
+      "required": [
+        "hosts"
+      ]
+    },
+    "HostTestResult": {
+      "description": "Result of testing connectivity to a configured host.",
+      "type": "object",
+      "properties": {
+        "host_id": {
+          "type": "string"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "reachable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host_id",
+        "reachable",
+        "latency_ms",
+        "message"
+      ]
+    },
+    "HostUpsertParams": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/HostConfig"
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "ImportSshConfigParams": {
+      "type": "object",
+      "properties": {
+        "conflict_policy": {
+          "$ref": "#/$defs/ConflictPolicy",
+          "default": "skip"
+        },
+        "host_ids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tunnel_ids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ImportSshConfigResult": {
+      "type": "object",
+      "properties": {
+        "imported_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "imported_tunnels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "imported_hosts",
+        "imported_tunnels",
+        "skipped",
+        "warnings"
+      ]
+    },
+    "IpcEvent": {
+      "description": "Real-time events pushed by Daemon to subscribed IPC clients.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/TunnelState"
+            },
+            "timestamp": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "tunnel_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "tunnel_state_changed"
+            }
+          },
+          "required": [
+            "type",
+            "tunnel_id",
+            "state",
+            "timestamp"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "metrics": {
+              "$ref": "#/$defs/TunnelMetricsSnapshot"
+            },
+            "timestamp": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "tunnel_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "metrics_snapshot"
+            }
+          },
+          "required": [
+            "type",
+            "tunnel_id",
+            "metrics",
+            "timestamp"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "log"
+            }
+          },
+          "$ref": "#/$defs/LogEntry",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Server asks connected clients to confirm an unknown TOFU host key fingerprint.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "auth.host_key_verify"
+            }
+          },
+          "$ref": "#/$defs/HostKeyChallenge",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Broadcast once any client resolves a pending challenge so other clients close their popups.",
+          "type": "object",
+          "properties": {
+            "challenge_id": {
+              "type": "string"
+            },
+            "decision": {
+              "$ref": "#/$defs/HostKeyDecision"
+            },
+            "type": {
+              "type": "string",
+              "const": "auth.challenge_resolved"
+            }
+          },
+          "required": [
+            "type",
+            "challenge_id",
+            "decision"
+          ]
+        }
+      ]
+    },
+    "KeepaliveConfig": {
+      "description": "SSH protocol-level keepalive settings (`keepalive@openssh.com`).",
+      "type": "object",
+      "properties": {
+        "interval_secs": {
+          "description": "Interval in seconds between keepalive probes. Set to `0` to disable.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 15,
+          "minimum": 0
+        },
+        "max_missed": {
+          "description": "Maximum number of consecutive unanswered keepalives before disconnecting.",
+          "type": "integer",
+          "format": "uint",
+          "default": 3,
+          "minimum": 0
+        }
+      }
+    },
+    "LogEntry": {
+      "type": "object",
+      "properties": {
+        "host_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "message": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "tunnel_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "timestamp",
+        "level",
+        "message"
+      ]
+    },
+    "LogLevel": {
+      "description": "Log severity for core events.",
+      "type": "string",
+      "enum": [
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ]
+    },
+    "LogsTailParams": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "integer",
+          "format": "uint",
+          "default": 50,
+          "minimum": 0
+        },
+        "tunnel_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "LogsTailResult": {
+      "type": "object",
+      "properties": {
+        "logs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LogEntry"
+          }
+        }
+      },
+      "required": [
+        "logs"
+      ]
+    },
+    "PingResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "socket_endpoint": {
+          "type": "string"
+        },
+        "uptime_secs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ok",
+        "pid",
+        "uptime_secs",
+        "socket_endpoint"
+      ]
+    },
+    "PreviewSshConfigParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ProbePortParams": {
+      "type": "object",
+      "properties": {
+        "bind_addr": {
+          "type": "string",
+          "default": "127.0.0.1"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "port"
+      ]
+    },
+    "ProbePortResult": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "bind_addr": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "available",
+        "bind_addr",
+        "port"
+      ]
+    },
+    "ReconnectConfig": {
+      "description": "Exponential backoff + jitter configuration for automatic tunnel reconnection.",
+      "type": "object",
+      "properties": {
+        "backoff_factor": {
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "initial_delay_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 1000,
+          "minimum": 0
+        },
+        "jitter_ratio": {
+          "description": "Fractional random jitter applied to the computed delay (e.g. 0.2 = +/- 20%).",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "max_delay_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 30000,
+          "minimum": 0
+        },
+        "max_retries": {
+          "description": "Optional upper bound on consecutive reconnect attempts (`None` = infinite).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    },
+    "RespondChallengeParams": {
+      "type": "object",
+      "properties": {
+        "challenge_id": {
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/HostKeyDecision"
+        }
+      },
+      "required": [
+        "challenge_id",
+        "decision"
+      ]
+    },
+    "RespondChallengeResult": {
+      "type": "object",
+      "properties": {
+        "resolved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "resolved"
+      ]
+    },
+    "RpcErrorObject": {
+      "description": "JSON-RPC 2.0 error object.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "data": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "RpcNotification": {
+      "description": "JSON-RPC 2.0 server-to-client push notification envelope (no `id`).",
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/IpcEvent"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ]
+    },
+    "RpcRequest": {
+      "description": "JSON-RPC 2.0 request envelope.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "default": null
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method"
+      ]
+    },
+    "RpcResponse": {
+      "description": "JSON-RPC 2.0 response envelope.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RpcErrorObject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "result": true
+      },
+      "required": [
+        "jsonrpc",
+        "id"
+      ]
+    },
+    "Socks5Auth": {
+      "description": "Optional username/password authentication for SOCKS5 (`-D` and `-R` modes).",
+      "type": "object",
+      "properties": {
+        "password": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ]
+    },
+    "SshConfigImportPreview": {
+      "description": "Result of previewing/importing an OpenSSH `~/.ssh/config` file.",
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostConfig"
+          }
+        },
+        "tunnels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TunnelConfig"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "hosts",
+        "tunnels",
+        "warnings"
+      ]
+    },
+    "SubscribeEventsParams": {
+      "type": "object",
+      "properties": {
+        "include_logs": {
+          "type": "boolean",
+          "default": false
+        },
+        "include_metrics": {
+          "type": "boolean",
+          "default": false
+        },
+        "tunnel_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "TriggerReconnectParams": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "TriggerReconnectResult": {
+      "type": "object",
+      "properties": {
+        "affected_tunnels": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        },
+        "triggered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "triggered",
+        "affected_tunnels",
+        "reason"
+      ]
+    },
+    "TunnelConfig": {
+      "description": "Complete definition of a managed SSH tunnel.",
+      "type": "object",
+      "properties": {
+        "auto_start": {
+          "type": "boolean",
+          "default": false
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reconnect": {
+          "$ref": "#/$defs/ReconnectConfig",
+          "default": {
+            "backoff_factor": 2.0,
+            "enabled": true,
+            "initial_delay_ms": 1000,
+            "jitter_ratio": 0.2,
+            "max_delay_ms": 30000
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "description": "`L-R`: Local port forwarding (`ssh -L [local_bind:]local_port:remote_host:remote_port`).",
+          "type": "object",
+          "properties": {
+            "local_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "l-r"
+            },
+            "remote_host": {
+              "type": "string"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "local_port",
+            "remote_host",
+            "remote_port"
+          ]
+        },
+        {
+          "description": "`R-L`: Remote port forwarding (`ssh -R [remote_bind:]remote_port:local_host:local_port`).",
+          "type": "object",
+          "properties": {
+            "local_host": {
+              "type": "string"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "r-l"
+            },
+            "remote_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "remote_port",
+            "local_host",
+            "local_port"
+          ]
+        },
+        {
+          "description": "`-D`: Local dynamic SOCKS5 proxy (`ssh -D [local_bind:]local_port`).",
+          "type": "object",
+          "properties": {
+            "auth": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Socks5Auth"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "local_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "d"
+            }
+          },
+          "required": [
+            "mode",
+            "local_port"
+          ]
+        },
+        {
+          "description": "`-R`: Remote dynamic reverse SOCKS5 proxy (`ssh -R [remote_bind:]remote_port`).\nRemote traffic arrives over `forwarded-tcpip` and is parsed by the local SOCKS5 engine,\nguarded by a local CIDR allowlist ACL before dialing outbound from the local network.",
+          "type": "object",
+          "properties": {
+            "allow_all": {
+              "description": "Explicitly allow all destinations when `allow_cidrs` is empty (default: false / fail-closed).",
+              "type": "boolean",
+              "default": false
+            },
+            "allow_cidrs": {
+              "description": "Outbound target CIDR allowlist enforced on the local side.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "auth": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Socks5Auth"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "const": "r-socks"
+            },
+            "remote_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "remote_port"
+          ]
+        }
+      ],
+      "required": [
+        "id",
+        "host_id"
+      ]
+    },
+    "TunnelControlParams": {
+      "type": "object",
+      "properties": {
+        "all": {
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "TunnelControlResult": {
+      "type": "object",
+      "properties": {
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "affected"
+      ]
+    },
+    "TunnelListResult": {
+      "type": "object",
+      "properties": {
+        "tunnels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TunnelStatus"
+          }
+        }
+      },
+      "required": [
+        "tunnels"
+      ]
+    },
+    "TunnelMetricsSnapshot": {
+      "description": "Point-in-time traffic and connection metrics for a tunnel.",
+      "type": "object",
+      "properties": {
+        "active_connections": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes_rx": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes_tx": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reconnect_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rx_bytes_per_sec": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total_connections": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tx_bytes_per_sec": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "bytes_tx",
+        "bytes_rx",
+        "tx_bytes_per_sec",
+        "rx_bytes_per_sec",
+        "active_connections",
+        "total_connections",
+        "reconnect_count"
+      ]
+    },
+    "TunnelMode": {
+      "description": "The four supported SSH tunnel modes.",
+      "oneOf": [
+        {
+          "description": "`L-R`: Local port forwarding (`ssh -L [local_bind:]local_port:remote_host:remote_port`).",
+          "type": "object",
+          "properties": {
+            "local_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "l-r"
+            },
+            "remote_host": {
+              "type": "string"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "local_port",
+            "remote_host",
+            "remote_port"
+          ]
+        },
+        {
+          "description": "`R-L`: Remote port forwarding (`ssh -R [remote_bind:]remote_port:local_host:local_port`).",
+          "type": "object",
+          "properties": {
+            "local_host": {
+              "type": "string"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "r-l"
+            },
+            "remote_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "remote_port",
+            "local_host",
+            "local_port"
+          ]
+        },
+        {
+          "description": "`-D`: Local dynamic SOCKS5 proxy (`ssh -D [local_bind:]local_port`).",
+          "type": "object",
+          "properties": {
+            "auth": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Socks5Auth"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "local_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "local_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "mode": {
+              "type": "string",
+              "const": "d"
+            }
+          },
+          "required": [
+            "mode",
+            "local_port"
+          ]
+        },
+        {
+          "description": "`-R`: Remote dynamic reverse SOCKS5 proxy (`ssh -R [remote_bind:]remote_port`).\nRemote traffic arrives over `forwarded-tcpip` and is parsed by the local SOCKS5 engine,\nguarded by a local CIDR allowlist ACL before dialing outbound from the local network.",
+          "type": "object",
+          "properties": {
+            "allow_all": {
+              "description": "Explicitly allow all destinations when `allow_cidrs` is empty (default: false / fail-closed).",
+              "type": "boolean",
+              "default": false
+            },
+            "allow_cidrs": {
+              "description": "Outbound target CIDR allowlist enforced on the local side.",
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "auth": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Socks5Auth"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "const": "r-socks"
+            },
+            "remote_bind": {
+              "type": "string",
+              "default": "127.0.0.1"
+            },
+            "remote_port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "remote_port"
+          ]
+        }
+      ]
+    },
+    "TunnelState": {
+      "description": "Runtime state machine for a single tunnel.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bound_port": {
+              "description": "Actual bound port (especially useful when configured port is 0).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "connected_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "state": {
+              "type": "string",
+              "const": "active"
+            }
+          },
+          "required": [
+            "state",
+            "connected_at"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attempt": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "last_error": {
+              "type": "string"
+            },
+            "next_retry_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "state": {
+              "type": "string",
+              "const": "reconnecting"
+            }
+          },
+          "required": [
+            "state",
+            "attempt",
+            "next_retry_at",
+            "last_error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "TunnelStatus": {
+      "description": "Combined status view of a managed tunnel.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/TunnelConfig"
+        },
+        "metrics": {
+          "$ref": "#/$defs/TunnelMetricsSnapshot"
+        },
+        "state": {
+          "$ref": "#/$defs/TunnelState"
+        }
+      },
+      "required": [
+        "config",
+        "state",
+        "metrics"
+      ]
+    },
+    "TunnelUpsertParams": {
+      "type": "object",
+      "properties": {
+        "tunnel": {
+          "$ref": "#/$defs/TunnelConfig"
+        }
+      },
+      "required": [
+        "tunnel"
+      ]
+    },
+    "VersionResult": {
+      "type": "object",
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "protocol_version": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "protocol_version",
+        "os",
+        "arch"
+      ]
+    }
+  }
+}

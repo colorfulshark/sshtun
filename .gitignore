@@ -10,3 +10,6 @@ tests/docker/.generated/
 *.db-shm
 __pycache__/
 *.pyc
+apps/windows/**/bin/
+apps/windows/**/obj/
+.vs/

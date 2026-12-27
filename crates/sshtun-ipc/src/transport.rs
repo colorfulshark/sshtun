@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 
 use crate::error::{IpcError, IpcResult};
@@ -46,6 +47,9 @@ pub fn default_daemon_endpoint() -> String {
 
     #[cfg(windows)]
     {
+        if let Ok(sid) = current_windows_user_sid() {
+            return format!(r"\\.\pipe\sshtun-{sid}");
+        }
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
         format!(r"\\.\pipe\sshtun-{user}")
     }
@@ -119,7 +123,9 @@ impl PeerAuthPolicy {
 pub use unix_impl::{IpcListener, IpcStream, connect};
 
 #[cfg(windows)]
-pub use windows_impl::{IpcListener, IpcStream, connect};
+pub use windows_impl::{
+    IpcListener, IpcStream, build_pipe_sddl, connect, current_windows_user_sid,
+};
 
 #[cfg(unix)]
 mod unix_impl {
@@ -277,9 +283,189 @@ mod unix_impl {
 
 #[cfg(windows)]
 mod windows_impl {
-    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr;
+    use std::time::Duration;
 
-    use super::{IpcResult, PeerAuthPolicy};
+    use tokio::net::windows::named_pipe::{
+        ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
+    };
+    use tokio::sync::Mutex;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_BUSY, GetLastError, HANDLE, HLOCAL,
+        LocalFree,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::{IpcError, IpcResult, PeerAuthPolicy};
+
+    /// Query the current process user's Windows Security Identifier (e.g. `S-1-5-21-...`).
+    pub fn current_windows_user_sid() -> IpcResult<String> {
+        let mut token: HANDLE = ptr::null_mut();
+        let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        if ok == 0 {
+            return Err(IpcError::Io(std::io::Error::last_os_error()));
+        }
+
+        let res = (|| -> IpcResult<String> {
+            let mut needed: u32 = 0;
+            let ok1 = unsafe {
+                GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed)
+            };
+            if ok1 == 0 {
+                let err = unsafe { GetLastError() };
+                if err != ERROR_INSUFFICIENT_BUFFER {
+                    return Err(IpcError::Io(std::io::Error::from_raw_os_error(err as i32)));
+                }
+            }
+
+            let mut buf = vec![0u8; needed as usize];
+            let ok2 = unsafe {
+                GetTokenInformation(
+                    token,
+                    TokenUser,
+                    buf.as_mut_ptr().cast(),
+                    needed,
+                    &mut needed,
+                )
+            };
+            if ok2 == 0 {
+                return Err(IpcError::Io(std::io::Error::last_os_error()));
+            }
+
+            let token_user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+            let mut sid_ptr: *mut u16 = ptr::null_mut();
+            let ok3 = unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_ptr) };
+            if ok3 == 0 || sid_ptr.is_null() {
+                return Err(IpcError::Io(std::io::Error::last_os_error()));
+            }
+
+            let sid = unsafe { wide_ptr_to_string(sid_ptr) };
+            unsafe {
+                LocalFree(sid_ptr as HLOCAL);
+            }
+            Ok(sid)
+        })();
+
+        unsafe {
+            CloseHandle(token);
+        }
+        res
+    }
+
+    /// Build a protected DACL SDDL string granting access exclusively to `SYSTEM` and `user_sid`.
+    pub fn build_pipe_sddl(user_sid: &str) -> String {
+        format!("D:P(A;;GA;;;SY)(A;;GA;;;{user_sid})")
+    }
+
+    unsafe fn wide_ptr_to_string(ptr: *const u16) -> String {
+        let mut len = 0usize;
+        while unsafe { *ptr.add(len) } != 0 {
+            len += 1;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+        String::from_utf16_lossy(slice)
+    }
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    fn create_secure_pipe_server(
+        pipe_name: &str,
+        sddl: &str,
+        first_instance: bool,
+    ) -> IpcResult<NamedPipeServer> {
+        let sddl_w = to_wide_null(sddl);
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl_w.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 || sd.is_null() {
+            return Err(IpcError::Io(std::io::Error::last_os_error()));
+        }
+
+        let mut sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+
+        let mut opts = ServerOptions::new();
+        opts.first_pipe_instance(first_instance)
+            .reject_remote_clients(true);
+
+        let create_res = unsafe {
+            opts.create_with_security_attributes_raw(
+                pipe_name,
+                (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
+            )
+        };
+
+        unsafe {
+            LocalFree(sd as HLOCAL);
+        }
+
+        Ok(create_res?)
+    }
+
+    fn inspect_handle_dacl_sddl(handle: HANDLE) -> IpcResult<String> {
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if status != 0 || sd.is_null() {
+            return Err(IpcError::Io(std::io::Error::from_raw_os_error(status as i32)));
+        }
+
+        let mut sddl_ptr: *mut u16 = ptr::null_mut();
+        let ok = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut sddl_ptr,
+                ptr::null_mut(),
+            )
+        };
+        unsafe {
+            LocalFree(sd as HLOCAL);
+        }
+        if ok == 0 || sddl_ptr.is_null() {
+            return Err(IpcError::Io(std::io::Error::last_os_error()));
+        }
+
+        let sddl = unsafe { wide_ptr_to_string(sddl_ptr) };
+        unsafe {
+            LocalFree(sddl_ptr as HLOCAL);
+        }
+        Ok(sddl)
+    }
 
     pub enum IpcStream {
         Server(NamedPipeServer),
@@ -334,12 +520,21 @@ mod windows_impl {
 
     pub struct IpcListener {
         pipe_name: String,
+        sddl: String,
+        next_server: Mutex<NamedPipeServer>,
     }
 
     impl IpcListener {
+        /// Bind a Windows Named Pipe with an explicit protected SDDL DACL allowing only
+        /// the current user SID and `SYSTEM`, and rejecting all remote network clients.
         pub fn bind(endpoint: &str, _policy: PeerAuthPolicy) -> IpcResult<Self> {
+            let sid = current_windows_user_sid()?;
+            let sddl = build_pipe_sddl(&sid);
+            let first = create_secure_pipe_server(endpoint, &sddl, true)?;
             Ok(Self {
                 pipe_name: endpoint.to_string(),
+                sddl,
+                next_server: Mutex::new(first),
             })
         }
 
@@ -347,17 +542,104 @@ mod windows_impl {
             self.pipe_name.clone()
         }
 
+        /// Return the configured SDDL string applied to every pipe instance.
+        pub fn configured_sddl(&self) -> &str {
+            &self.sddl
+        }
+
+        /// Query the live Windows kernel DACL SDDL of the underlying named pipe handle.
+        pub async fn inspect_dacl_sddl(&self) -> IpcResult<String> {
+            let guard = self.next_server.lock().await;
+            let raw = guard.as_raw_handle() as HANDLE;
+            inspect_handle_dacl_sddl(raw)
+        }
+
         pub async fn accept(&self) -> IpcResult<IpcStream> {
-            let server = ServerOptions::new()
-                .reject_remote_clients(true)
-                .create(&self.pipe_name)?;
-            server.connect().await?;
-            Ok(IpcStream::Server(server))
+            let mut guard = self.next_server.lock().await;
+            guard.connect().await?;
+            let replacement = create_secure_pipe_server(&self.pipe_name, &self.sddl, false)?;
+            let connected = std::mem::replace(&mut *guard, replacement);
+            Ok(IpcStream::Server(connected))
         }
     }
 
     pub async fn connect(endpoint: &str) -> IpcResult<IpcStream> {
-        let client = ClientOptions::new().open(endpoint)?;
-        Ok(IpcStream::Client(client))
+        let mut attempts = 0u32;
+        loop {
+            match ClientOptions::new().open(endpoint) {
+                Ok(client) => return Ok(IpcStream::Client(client)),
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && attempts < 100 => {
+                    attempts += 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(e) => return Err(IpcError::Io(e)),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::transport::{default_daemon_endpoint, PeerAuthPolicy};
+
+        #[test]
+        fn default_endpoint_uses_current_user_sid() {
+            let sid = current_windows_user_sid().expect("failed to query current user SID");
+            assert!(
+                sid.starts_with("S-1-"),
+                "expected valid Windows SID, got '{sid}'"
+            );
+            // Only assert default format when SSHTUN_SOCKET is not overridden.
+            if std::env::var("SSHTUN_SOCKET").is_err() {
+                let ep = default_daemon_endpoint();
+                assert_eq!(ep, format!(r"\\.\pipe\sshtun-{sid}"));
+            }
+        }
+
+        #[tokio::test]
+        async fn named_pipe_enforces_explicit_sddl_user_and_system_only() {
+            let sid = current_windows_user_sid().unwrap();
+            let pipe = format!(
+                r"\\.\pipe\sshtun-sddl-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+
+            let listener = IpcListener::bind(&pipe, PeerAuthPolicy::user_only()).unwrap();
+            let actual_sddl = listener.inspect_dacl_sddl().await.unwrap();
+
+            // Verify protected DACL (D:P) with SYSTEM (SY) and current user SID only.
+            assert!(
+                actual_sddl.starts_with("D:P"),
+                "expected protected DACL (D:P), got '{actual_sddl}'"
+            );
+            assert!(
+                actual_sddl.contains(";;;SY)"),
+                "expected SYSTEM ACE in SDDL, got '{actual_sddl}'"
+            );
+            assert!(
+                actual_sddl.contains(&format!(";;;{sid})")),
+                "expected current user SID '{sid}' ACE in SDDL, got '{actual_sddl}'"
+            );
+            // Must NOT grant access to Everyone (WD), Authenticated Users (AU), or Builtin Users (BU).
+            for forbidden in [";;;WD)", ";;;AU)", ";;;BU)"] {
+                assert!(
+                    !actual_sddl.contains(forbidden),
+                    "unexpected overly permissive ACE '{forbidden}' in SDDL: {actual_sddl}"
+                );
+            }
+
+            // Verify concurrent client connections succeed over the SDDL-protected pipe.
+            let accept_task = tokio::spawn(async move {
+                let _s1 = listener.accept().await.unwrap();
+                let _s2 = listener.accept().await.unwrap();
+            });
+            let _c1 = connect(&pipe).await.unwrap();
+            let _c2 = connect(&pipe).await.unwrap();
+            accept_task.await.unwrap();
+        }
     }
 }

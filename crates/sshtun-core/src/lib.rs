@@ -16,6 +16,7 @@
 
 pub mod acl;
 pub mod config;
+pub mod credentials;
 pub mod error;
 pub mod host_key;
 pub mod manager;

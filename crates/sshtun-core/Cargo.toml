@@ -24,6 +24,9 @@ rand = { workspace = true }
 dirs = { workspace = true }
 shellexpand = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
 tempfile = "3"

@@ -149,6 +149,19 @@ pub struct ProbePortResult {
     pub port: u16,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct TriggerReconnectParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TriggerReconnectResult {
+    pub triggered: bool,
+    pub affected_tunnels: usize,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct IdParam {
     pub id: String,
@@ -339,6 +352,8 @@ pub struct IpcSchemaCatalog {
     pub version_result: VersionResult,
     pub probe_port_params: ProbePortParams,
     pub probe_port_result: ProbePortResult,
+    pub trigger_reconnect_params: TriggerReconnectParams,
+    pub trigger_reconnect_result: TriggerReconnectResult,
     pub host_upsert_params: HostUpsertParams,
     pub host_list_result: HostListResult,
     pub host_test_result: HostTestResult,

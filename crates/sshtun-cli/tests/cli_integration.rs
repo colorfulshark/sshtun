@@ -58,6 +58,15 @@ fn cli_schema_command_outputs_valid_json_schema() {
 #[tokio::test]
 async fn cli_non_interactive_crud_and_pipe_guard_against_live_daemon() {
     let tmp = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let sock = {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!(r"\\.\pipe\sshtun-cli-test-{}-{nanos}", std::process::id())
+    };
+    #[cfg(not(windows))]
     let sock = tmp.path().join("cli.sock").to_string_lossy().into_owned();
     let db = tmp.path().join("cli.db");
 

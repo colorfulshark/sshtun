@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::acl::Socks5Target;
+use crate::credentials::resolve_secret;
 use crate::error::{CoreError, CoreResult};
 use crate::models::Socks5Auth;
 use crate::socks5::{Socks5Connector, serve_socks5_connection};
@@ -62,6 +63,14 @@ pub async fn run_local_dynamic(
     cancel: CancellationToken,
     ready_tx: oneshot::Sender<u16>,
 ) -> CoreResult<()> {
+    let auth = match auth {
+        Some(a) => Some(Socks5Auth {
+            username: a.username,
+            password: resolve_secret(&a.password)?,
+        }),
+        None => None,
+    };
+
     let listener = TcpListener::bind((local_bind.as_str(), local_port)).await?;
     let bound_port = listener.local_addr()?.port();
     let _ = ready_tx.send(bound_port);

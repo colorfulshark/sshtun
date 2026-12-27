@@ -3,16 +3,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use sshtun_core::{CoreError, DeclarativeConfig, TunnelManager, parse_ssh_config_file};
+use chrono::Utc;
+use sshtun_core::{CoreError, DeclarativeConfig, LogLevel, TunnelManager, TunnelState, parse_ssh_config_file};
 use sshtun_ipc::framing::{read_json_frame, write_json_frame};
 use sshtun_ipc::{
     ApplyTomlParams, ApplyTomlResult, ConflictPolicy, DeleteResult, ExportTomlResult,
     HostListResult, HostUpsertParams, IdParam, ImportSshConfigParams, ImportSshConfigResult,
-    IpcEvent, IpcStream, LogsTailParams, LogsTailResult, OkResult, PingResult,
+    IpcEvent, IpcStream, LogEntry, LogsTailParams, LogsTailResult, OkResult, PingResult,
     PreviewSshConfigParams, ProbePortParams, ProbePortResult, RespondChallengeParams,
     RespondChallengeResult, RpcNotification, RpcRequest, RpcResponse, SubscribeEventsParams,
-    TunnelControlParams, TunnelControlResult, TunnelListResult, TunnelUpsertParams, VersionResult,
-    error_codes,
+    TriggerReconnectParams, TriggerReconnectResult, TunnelControlParams, TunnelControlResult,
+    TunnelListResult, TunnelUpsertParams, VersionResult, error_codes,
 };
 use tokio::io::split;
 use tokio::sync::{Mutex, broadcast};
@@ -231,6 +232,35 @@ async fn dispatch_inner(
                 available,
                 bind_addr: p.bind_addr,
                 port: p.port,
+            })
+        }
+        "system.trigger_reconnect" => {
+            let p: TriggerReconnectParams = parse_params(params)?;
+            let reason = p
+                .reason
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "manual_or_os_wakeup".to_string());
+            let statuses = state.manager.list_tunnel_statuses().await;
+            let affected_tunnels = statuses
+                .iter()
+                .filter(|t| !matches!(t.state, TunnelState::Stopped))
+                .count();
+            state.manager.trigger_reconnect_all().await;
+            let entry = LogEntry {
+                timestamp: Utc::now(),
+                tunnel_id: None,
+                host_id: None,
+                level: LogLevel::Info,
+                message: format!(
+                    "Triggered immediate reconnect for {affected_tunnels} running tunnel(s) (reason: {reason})"
+                ),
+            };
+            state.logs.push(entry.clone());
+            let _ = state.ipc_events_tx.send(IpcEvent::Log(entry));
+            to_json(TriggerReconnectResult {
+                triggered: true,
+                affected_tunnels,
+                reason,
             })
         }
         "host.list" => {
