@@ -1,5 +1,5 @@
 //! `sshtun-daemon` — Background daemon hosting `TunnelManager`, local IPC server,
-//! SQLite+TOML persistence, TOFU challenge broker, and `systemd` `sd-notify` integration.
+//! pure-text TOML+JSONL persistence, TOFU challenge broker, and `systemd` `sd-notify` integration.
 
 pub mod challenge;
 pub mod logs;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use sshtun_core::{CoreEvent, DeclarativeConfig, LogLevel, Store, TunnelManager};
+use sshtun_core::{CoreEvent, LogLevel, Store, StoreOptions, TunnelManager};
 use sshtun_ipc::{
     IpcEvent, IpcListener, LogEntry, PeerAuthPolicy, SYSTEM_LINUX_SOCKET, default_daemon_endpoint,
 };
@@ -27,8 +27,10 @@ use crate::rpc::{DaemonState, handle_ipc_connection};
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
     pub socket: String,
-    pub db_path: PathBuf,
-    pub config_path: Option<PathBuf>,
+    /// Primary TOML configuration file (e.g. `/etc/sshtun/config.toml`).
+    pub config_path: PathBuf,
+    /// JSON Lines (`.jsonl`) audit log path (e.g. `/var/lib/sshtun/audit.jsonl`).
+    pub audit_path: PathBuf,
     pub metrics_interval_secs: u64,
     pub log_buffer_capacity: usize,
     pub challenge_timeout_secs: u64,
@@ -39,11 +41,12 @@ pub struct DaemonConfig {
 impl Default for DaemonConfig {
     fn default() -> Self {
         let socket = default_daemon_endpoint();
-        let db_path = default_db_path(&socket);
+        let config_path = default_config_path(&socket);
+        let audit_path = default_audit_path(&socket);
         Self {
             socket,
-            db_path,
-            config_path: None,
+            config_path,
+            audit_path,
             metrics_interval_secs: 1,
             log_buffer_capacity: 2000,
             challenge_timeout_secs: 120,
@@ -52,15 +55,26 @@ impl Default for DaemonConfig {
     }
 }
 
-/// Resolve the default SQLite database path based on the daemon endpoint/user context.
-pub fn default_db_path(socket: &str) -> PathBuf {
+/// Resolve the default primary TOML config path based on the daemon endpoint/user context.
+pub fn default_config_path(socket: &str) -> PathBuf {
     if socket == SYSTEM_LINUX_SOCKET || socket.starts_with("/run/sshtun/") {
-        return PathBuf::from("/var/lib/sshtun/sshtun.db");
+        return PathBuf::from("/etc/sshtun/config.toml");
+    }
+    if let Some(cfg_dir) = dirs::config_dir() {
+        return cfg_dir.join("sshtun").join("config.toml");
+    }
+    PathBuf::from("/tmp/sshtun-config.toml")
+}
+
+/// Resolve the default JSONL audit log path based on the daemon endpoint/user context.
+pub fn default_audit_path(socket: &str) -> PathBuf {
+    if socket == SYSTEM_LINUX_SOCKET || socket.starts_with("/run/sshtun/") {
+        return PathBuf::from("/var/lib/sshtun/audit.jsonl");
     }
     if let Some(data_dir) = dirs::data_local_dir() {
-        return data_dir.join("sshtun").join("sshtun.db");
+        return data_dir.join("sshtun").join("audit.jsonl");
     }
-    PathBuf::from("/tmp/sshtun.db")
+    PathBuf::from("/tmp/sshtun-audit.jsonl")
 }
 
 /// Handle to a running background `DaemonServer` (used by tests and embedded desktop apps).
@@ -81,7 +95,11 @@ impl DaemonHandle {
 pub async fn start_daemon(
     config: DaemonConfig,
 ) -> Result<DaemonHandle, Box<dyn std::error::Error + Send + Sync>> {
-    let store = Arc::new(Store::open(&config.db_path)?);
+    let store_opts = StoreOptions::from_config_path(
+        config.config_path.clone(),
+        Some(config.audit_path.clone()),
+    );
+    let store = Arc::new(Store::open_with_options(store_opts)?);
     let (ipc_events_tx, _) = broadcast::channel::<IpcEvent>(1024);
     let challenges = Arc::new(ChallengeBroker::new(
         ipc_events_tx.clone(),
@@ -92,28 +110,6 @@ pub async fn start_daemon(
         Some(challenges.clone()),
     )?);
     let logs = Arc::new(LogRingBuffer::new(config.log_buffer_capacity));
-
-    // Apply optional declarative TOML config on startup.
-    if let Some(cfg_path) = &config.config_path {
-        if cfg_path.exists() {
-            match DeclarativeConfig::from_toml_file(cfg_path) {
-                Ok(decl) => {
-                    info!(
-                        path = %cfg_path.display(),
-                        hosts = decl.hosts.len(),
-                        tunnels = decl.tunnels.len(),
-                        "Loaded declarative TOML config"
-                    );
-                    manager.apply_declarative(&decl, false).await?;
-                }
-                Err(e) => {
-                    warn!(path = %cfg_path.display(), error = %e, "Failed to load declarative TOML config");
-                }
-            }
-        } else {
-            info!(path = %cfg_path.display(), "Config file does not exist yet; starting with SQLite state");
-        }
-    }
 
     // Bind IPC listener BEFORE starting auto-tunnels or signaling READY=1.
     let policy = PeerAuthPolicy::for_endpoint(&config.socket);
@@ -212,7 +208,12 @@ pub async fn start_daemon(
     };
     logs.push(start_log.clone());
     let _ = ipc_events_tx.send(IpcEvent::Log(start_log));
-    info!(%endpoint, db = %config.db_path.display(), "SSHTun daemon started");
+    info!(
+        %endpoint,
+        config = %config.config_path.display(),
+        audit = %config.audit_path.display(),
+        "SSHTun daemon started"
+    );
 
     // Optional systemd sd-notify + watchdog + OS signal handlers.
     #[cfg(target_os = "linux")]
@@ -334,7 +335,7 @@ fn spawn_systemd_watchdog(shutdown: CancellationToken) -> Option<JoinHandle<()>>
 fn spawn_signal_handlers(
     shutdown: CancellationToken,
     manager: Arc<TunnelManager>,
-    config_path: Option<PathBuf>,
+    config_path: PathBuf,
     logs: Arc<LogRingBuffer>,
     ipc_events_tx: broadcast::Sender<IpcEvent>,
 ) -> JoinHandle<()> {
@@ -371,32 +372,40 @@ fn spawn_signal_handlers(
                             std::future::pending::<()>().await;
                         }
                     } => {
-                        info!("Received SIGHUP; reloading declarative configuration");
+                        info!(path = %config_path.display(), "Received SIGHUP; reloading pure-text TOML configuration");
                         #[cfg(target_os = "linux")]
                         notify_systemd_reloading();
-                        if let Some(path) = &config_path
-                            && path.exists()
-                        {
-                            match DeclarativeConfig::from_toml_file(path) {
-                                Ok(decl) => {
-                                    if let Err(e) = manager.apply_declarative(&decl, false).await {
-                                        warn!(error = %e, "Failed applying reloaded config");
-                                    } else {
-                                        let _ = manager.start_auto_tunnels().await;
-                                        let entry = LogEntry {
-                                            timestamp: Utc::now(),
-                                            tunnel_id: None,
-                                            host_id: None,
-                                            level: LogLevel::Info,
-                                            message: format!("Reloaded config from {}", path.display()),
-                                        };
-                                        logs.push(entry.clone());
-                                        let _ = ipc_events_tx.send(IpcEvent::Log(entry));
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!(path = %path.display(), error = %e, "Invalid TOML during SIGHUP reload");
-                                }
+                        match manager.reload_from_disk().await {
+                            Ok(summary) => {
+                                let entry = LogEntry {
+                                    timestamp: Utc::now(),
+                                    tunnel_id: None,
+                                    host_id: None,
+                                    level: LogLevel::Info,
+                                    message: format!(
+                                        "Reloaded TOML config from {} (hosts={}, tunnels={}, started={}, restarted={}, stopped={})",
+                                        config_path.display(),
+                                        summary.hosts_count,
+                                        summary.tunnels_count,
+                                        summary.tunnels_started.len(),
+                                        summary.tunnels_restarted.len(),
+                                        summary.tunnels_stopped.len(),
+                                    ),
+                                };
+                                logs.push(entry.clone());
+                                let _ = ipc_events_tx.send(IpcEvent::Log(entry));
+                            }
+                            Err(e) => {
+                                warn!(path = %config_path.display(), error = %e, "TOML validation failed during SIGHUP reload; keeping active configuration");
+                                let entry = LogEntry {
+                                    timestamp: Utc::now(),
+                                    tunnel_id: None,
+                                    host_id: None,
+                                    level: LogLevel::Warn,
+                                    message: format!("SIGHUP reload rejected: {e}"),
+                                };
+                                logs.push(entry.clone());
+                                let _ = ipc_events_tx.send(IpcEvent::Log(entry));
                             }
                         }
                         #[cfg(target_os = "linux")]

@@ -39,8 +39,9 @@ docker run --rm \
         echo "--> 2. Starting background sshtun daemon with all 4 tunnel modes..."
         TMPDIR="$(mktemp -d)"
         SOCK="${TMPDIR}/sshtun.sock"
-        DB="${TMPDIR}/sshtun.db"
-        /usr/bin/sshtun daemon --socket "${SOCK}" --db "${DB}" >/tmp/daemon.log 2>&1 &
+        CFG="${TMPDIR}/config.toml"
+        AUDIT="${TMPDIR}/audit.jsonl"
+        /usr/bin/sshtun daemon --socket "${SOCK}" --config "${CFG}" --audit-log "${AUDIT}" >/tmp/daemon.log 2>&1 &
         DAEMON_PID=$!
         trap "kill ${DAEMON_PID} 2>/dev/null || true" EXIT
 

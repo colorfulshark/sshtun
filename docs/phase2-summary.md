@@ -7,10 +7,10 @@ Phase 2 完整交付了 SSHTun 的本地通信协议层、常驻守护进程、�
 - **本地 IPC 通信协议层（`sshtun-ipc`）**：
   - 实现 4 字节大端长度头 + UTF-8 JSON-RPC 2.0 全双工帧协议（支持并发请求/响应关联与服务端实时事件推送 `events.push`）。
   - 实现跨平台传输与权限隔离：Linux 系统模式 `/run/sshtun/sshtun.sock`（`0660`, `sshtun` 组 + `SO_PEERCRED` UID/GID 与附加组校验）、用户模式 `$XDG_RUNTIME_DIR/sshtun.sock`（`0600`）、macOS UDS 路径及 Windows Named Pipe 抽象。
-  - 实现完整 RPC 方法族：`system.{ping,version,shutdown,probe_port}`、`host.{list,upsert,delete,test}`、`tunnel.{list,upsert,delete,start,stop,restart}`、`config.{preview_ssh_config,import_ssh_config,apply_toml,export_toml}`、`auth.respond_challenge`、`events.subscribe`、`logs.tail`。
+  - 实现完整 RPC 方法族：`system.{ping,version,shutdown,probe_port,trigger_reconnect}`、`host.{list,upsert,delete,test}`、`tunnel.{list,upsert,delete,start,stop,restart}`、`config.{preview_ssh_config,import_ssh_config,reload,apply_toml,export_toml}`、`auth.respond_challenge`、`events.subscribe`、`logs.tail`。
   - 基于 `schemars` 实现单一事实来源 JSON Schema 导出（`sshtun schema` / `crates/sshtun-ipc/schema/ipc-schema.json`），供 Phase 4 Swift / C# 客户端 DTO 对齐。
 - **常驻守护进程（`sshtun-daemon`）**：
-  - 集成 SQLite (WAL) + 声明式 TOML 双轨配置、`auto_start` 自动拉起、`SIGHUP` 热重载（不中断现有会话）、1 秒级实时指标广播与有界日志环形缓冲。
+  - 集成纯文本 TOML 原子持久化（支持 `conf.d/*.toml`、`SIGHUP` 与 `sshtun config reload` 校验后平滑差量热重载）与 JSONL 审计日志（`/var/lib/sshtun/audit.jsonl`）、`auto_start` 自动拉起、1 秒级实时指标广播与有界日志环形缓冲。
   - 实现 `ChallengeBroker` 跨客户端 TOFU 指纹交互仲裁：向所有在线订阅客户端广播 `auth.host_key_verify`，任一客户端审批后广播 `auth.challenge_resolved` 令其余客户端自动关闭弹窗。
   - 集成 `sd-notify`（`READY=1`、`WATCHDOG=1` 心跳、`RELOADING=1`、`STOPPING=1`），完整适配 `systemd` `Type=notify` 与 `WatchdogSec=30s`。
 - **全屏 TUI 控制台（`sshtun-tui`，`ratatui` + `crossterm`）**：
@@ -65,7 +65,7 @@ sshtun/
 | 组件 / 依赖 | 版本 | 用途 |
 | :--- | :--- | :--- |
 | `rustc` / `cargo` | `1.100.1` (`x86_64/aarch64-unknown-linux-musl`) | 静态双架构构建 |
-| `zig` (容器内) | `0.16.0` | `x86_64-linux-musl` & `aarch64-linux-musl` C 交叉编译（`aws-lc-sys` / `libsqlite3-sys`） |
+| `zig` (容器内) | `0.16.0` | `x86_64-linux-musl` & `aarch64-linux-musl` C 交叉编译（`aws-lc-sys`） |
 | `nfpm` | `2.49.2` | 同步产出 `.deb` 与 `.rpm` |
 | `schemars` | `1.2.3` (`chrono04`, `uuid1`) | IPC JSON Schema 生成 |
 | `clap` | `4.6.10` (`derive`, `env`) | CLI 命令解析 |
@@ -136,7 +136,7 @@ bash scripts/verify_phase2_systemd_containers.sh
 | `systemctl enable --now sshtun`（`Type=notify` `READY=1`） | PASS (`enabled` / `active`) | PASS (`enabled` / `active`) |
 | `/run/sshtun/sshtun.sock` (`0660 sshtun:sshtun`) + `sshtun --json ping` | PASS | PASS |
 | `--non-interactive` 与 `< /dev/null` 管道防阻塞（退出码 `2`） | PASS | PASS |
-| `systemctl reload sshtun` (`SIGHUP`) 原地热重载（`MainPID` 不变） | PASS (`MainPID=169`) | PASS (`MainPID=119`) |
+| `systemctl reload sshtun` (`SIGHUP`) + `sshtun config reload` + `conf.d/*.toml` + `audit.jsonl` | PASS (`MainPID` 不变) | PASS (`MainPID` 不变) |
 | 真实 PTY 向导创建 Host + 四种隧道（`L-R`, `R-L`, `-D`, `-R`） | PASS | PASS |
 | 真实 PTY `sshtun tui` 实时监控 + `SIGTERM` 异常退出终端 `ICANON`/`ECHO`/光标恢复 + Daemon 保活 | PASS | PASS |
 | 洁净卸载（`dpkg -r` / `rpm -e`）安全停止服务 | PASS | PASS |

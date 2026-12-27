@@ -68,12 +68,13 @@ async fn cli_non_interactive_crud_and_pipe_guard_against_live_daemon() {
     };
     #[cfg(not(windows))]
     let sock = tmp.path().join("cli.sock").to_string_lossy().into_owned();
-    let db = tmp.path().join("cli.db");
+    let cfg_path = tmp.path().join("cli-config.toml");
+    let audit_path = tmp.path().join("cli-audit.jsonl");
 
     let daemon = start_daemon(DaemonConfig {
         socket: sock.clone(),
-        db_path: db,
-        config_path: None,
+        config_path: cfg_path.clone(),
+        audit_path: audit_path.clone(),
         metrics_interval_secs: 1,
         log_buffer_capacity: 100,
         challenge_timeout_secs: 5,
@@ -185,6 +186,22 @@ async fn cli_non_interactive_crud_and_pipe_guard_against_live_daemon() {
         assert!(toml_str.contains("db-prod"));
         assert!(toml_str.contains("lab-rsocks"));
         assert!(toml_str.contains("192.168.50.0/24"));
+
+        // 5. `config reload` picks up manual TOML edits on disk
+        let mut on_disk = std::fs::read_to_string(&cfg_path).unwrap();
+        on_disk.push_str(
+            "\n[[hosts]]\nid = \"reloaded-cli-host\"\nhostname = \"10.7.7.7\"\nport = 22\nusername = \"ops\"\n[hosts.auth]\ntype = \"agent\"\n",
+        );
+        std::fs::write(&cfg_path, &on_disk).unwrap();
+        let rel = Command::new(sshtun_bin())
+            .args(["--socket", &sock_clone, "--json", "config", "reload"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(rel.status.success(), "{}", String::from_utf8_lossy(&rel.stderr));
+        let rel_json: serde_json::Value = serde_json::from_slice(&rel.stdout).unwrap();
+        assert_eq!(rel_json["hosts_count"], 2);
+        assert!(audit_path.exists());
     })
     .await
     .unwrap();

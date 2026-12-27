@@ -10,7 +10,9 @@ use sshtun_core::{
     AuthMethod, HostConfig, HostKeyPolicy, KeepaliveConfig, ReconnectConfig, Socks5Auth,
     TunnelConfig, TunnelMode,
 };
-use sshtun_daemon::{DaemonConfig, default_db_path, run_daemon_foreground};
+use sshtun_daemon::{
+    DaemonConfig, default_audit_path, default_config_path, run_daemon_foreground,
+};
 use sshtun_ipc::{
     ConflictPolicy, IpcClient, IpcEvent, SubscribeEventsParams, default_client_endpoint,
     default_daemon_endpoint, generate_ipc_schema_json, write_ipc_schema_file,
@@ -105,13 +107,13 @@ enum Commands {
 
 #[derive(Args, Debug)]
 struct DaemonArgs {
-    /// Declarative TOML config file to load on startup and SIGHUP reload
+    /// Primary pure-text TOML config file (also loads sibling hosts.toml/tunnels.toml and conf.d/*.toml)
     #[arg(short, long)]
     config: Option<PathBuf>,
 
-    /// SQLite database path (WAL mode)
+    /// JSON Lines (`.jsonl`) audit log path
     #[arg(long)]
-    db: Option<PathBuf>,
+    audit_log: Option<PathBuf>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -268,6 +270,8 @@ struct LogsArgs {
 
 #[derive(Subcommand, Debug)]
 enum ConfigAction {
+    /// Pre-validate and hot-reload pure-text TOML files from disk on the running daemon
+    Reload,
     /// Apply a declarative TOML file to the running daemon
     Apply {
         /// Path to TOML configuration file
@@ -374,11 +378,12 @@ async fn dispatch(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error + Send
         }
         Some(Commands::Daemon(args)) => {
             let socket = cli.socket.unwrap_or_else(default_daemon_endpoint);
-            let db_path = args.db.unwrap_or_else(|| default_db_path(&socket));
+            let config_path = args.config.unwrap_or_else(|| default_config_path(&socket));
+            let audit_path = args.audit_log.unwrap_or_else(|| default_audit_path(&socket));
             let cfg = DaemonConfig {
                 socket,
-                db_path,
-                config_path: args.config,
+                config_path,
+                audit_path,
                 ..DaemonConfig::default()
             };
             run_daemon_foreground(cfg).await?;
@@ -800,6 +805,21 @@ async fn handle_client_command(
             }
         }
         Commands::Config { action } => match action {
+            ConfigAction::Reload => {
+                let res = client.reload_config().await?;
+                if json_out {
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                } else {
+                    println!(
+                        "Reloaded config: {} host(s), {} tunnel(s) (started={}, restarted={}, stopped={}).",
+                        res.hosts_count,
+                        res.tunnels_count,
+                        res.tunnels_started.len(),
+                        res.tunnels_restarted.len(),
+                        res.tunnels_stopped.len(),
+                    );
+                }
+            }
             ConfigAction::Apply {
                 file,
                 prune,

@@ -9,7 +9,7 @@ Phase 4 Windows 版本严格遵循 `AGENTS.md` 的 **「Rust 核心守护进程 
   - `IpcListener::bind` / `accept` 为每个命名管道实例绑定受保护 SDDL 安全描述符 `D:P(A;;GA;;;SY)(A;;GA;;;{user_sid})`，同时启用 `reject_remote_clients(true)`，仅允许 `SYSTEM` 与当前用户 SID 访问，杜绝其他本地用户（`WD`/`AU`/`BU`）及远程客户端访问；客户端支持 `ERROR_PIPE_BUSY` 自动重试，并提供内核态 `GetSecurityInfo` 实时 DACL 校验接口。
 - **Windows Credential Manager 原生凭据存取（`sshtun-core` + `SSHTun.Core`）**：
   - 在 Rust `sshtun-core/src/credentials.rs` 与 C# `SSHTun.Core/Services/CredentialManagerService.cs` 双端封装原生 Win32 `advapi32.dll` (`CredWriteW` / `CredReadW` / `CredDeleteW` / `CredEnumerateW` / `CredFree`)。
-  - 桌面端保存 SSH 密码、私钥口令与 SOCKS5 密码时，密文写入 Windows Credential Manager（`SSHTun:<key>`），SQLite 仅保存 `keyring://...` 引用占位符；连接建立时 `sshtun-core` 透明解析密文，删除主机/隧道时自动清理凭据。
+  - 桌面端保存 SSH 密码、私钥口令与 SOCKS5 密码时，密文写入 Windows Credential Manager（`SSHTun:<key>`），纯文本 TOML 仅保存 `keyring://...` 引用占位符；连接建立时 `sshtun-core` 透明解析密文，删除主机/隧道时自动清理凭据。
 - **系统休眠唤醒与网络接口切换即时重探（`sshtun-daemon` + `SSHTun.App`）**：
   - 在 `sshtun-ipc` / `sshtun-daemon` 暴露 `system.trigger_reconnect` RPC，调用 `TunnelManager::trigger_reconnect_all()` 立即唤醒所有运行/退避重连中的隧道并写入审计日志。
   - Windows 原生桌面端通过 Win32 `SetWindowSubclass` 拦截 `WM_POWERBROADCAST`（`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND` / `PBT_APMSUSPEND`），并结合 `NetworkChange.NetworkAddressChanged` / `NetworkAvailabilityChanged` 经防抖后即时调用 `system.trigger_reconnect`。

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Background SSH tunnel daemon with local IPC, SQLite+TOML persistence, TOFU challenge broker, and systemd sd-notify integration."
+description = "Background SSH tunnel daemon with local IPC, pure-text TOML+JSONL persistence, TOFU challenge broker, and systemd sd-notify integration."
 
 [dependencies]
 sshtun-core = { workspace = true }

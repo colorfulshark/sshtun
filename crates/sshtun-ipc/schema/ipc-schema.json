@@ -52,6 +52,9 @@
     "probe_port_result": {
       "$ref": "#/$defs/ProbePortResult"
     },
+    "reload_config_result": {
+      "$ref": "#/$defs/ReloadSummary"
+    },
     "request": {
       "$ref": "#/$defs/RpcRequest"
     },
@@ -69,6 +72,12 @@
     },
     "subscribe_events_params": {
       "$ref": "#/$defs/SubscribeEventsParams"
+    },
+    "trigger_reconnect_params": {
+      "$ref": "#/$defs/TriggerReconnectParams"
+    },
+    "trigger_reconnect_result": {
+      "$ref": "#/$defs/TriggerReconnectResult"
     },
     "tunnel_control_params": {
       "$ref": "#/$defs/TunnelControlParams"
@@ -97,6 +106,8 @@
     "version_result",
     "probe_port_params",
     "probe_port_result",
+    "trigger_reconnect_params",
+    "trigger_reconnect_result",
     "host_upsert_params",
     "host_list_result",
     "host_test_result",
@@ -111,6 +122,7 @@
     "apply_toml_params",
     "apply_toml_result",
     "export_toml_result",
+    "reload_config_result",
     "respond_challenge_params",
     "respond_challenge_result",
     "subscribe_events_params",
@@ -828,6 +840,47 @@
         }
       }
     },
+    "ReloadSummary": {
+      "description": "Summary of a validated smooth-diff TOML hot reload.",
+      "type": "object",
+      "properties": {
+        "hosts_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tunnels_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tunnels_restarted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tunnels_started": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tunnels_stopped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "hosts_count",
+        "tunnels_count",
+        "tunnels_started",
+        "tunnels_restarted",
+        "tunnels_stopped"
+      ]
+    },
     "RespondChallengeParams": {
       "type": "object",
       "properties": {
@@ -1009,6 +1062,38 @@
           ]
         }
       }
+    },
+    "TriggerReconnectParams": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "TriggerReconnectResult": {
+      "type": "object",
+      "properties": {
+        "affected_tunnels": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        },
+        "triggered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "triggered",
+        "affected_tunnels",
+        "reason"
+      ]
     },
     "TunnelConfig": {
       "description": "Complete definition of a managed SSH tunnel.",

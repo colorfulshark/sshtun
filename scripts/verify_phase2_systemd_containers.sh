@@ -98,7 +98,7 @@ verify_container() {
     docker exec "$cname" sh -c 'sshtun tunnel add < /dev/null; test $? -eq 2'
     echo "  [OK] --non-interactive and piped invocations exited immediately with code 2"
 
-    # 5. Verify SIGHUP live reload via `systemctl reload sshtun`
+    # 5. Verify SIGHUP live reload via `systemctl reload sshtun` AND `sshtun config reload` + JSONL audit
     local pid_before pid_after
     pid_before="$(docker exec "$cname" systemctl show -p MainPID --value sshtun)"
     docker exec "$cname" sh -c 'cat <<EOF > /etc/sshtun/config.toml
@@ -116,7 +116,19 @@ EOF'
     pid_after="$(docker exec "$cname" systemctl show -p MainPID --value sshtun)"
     test "$pid_before" = "$pid_after"
     docker exec "$cname" sshtun --json host list | grep -q "reloaded-host"
-    echo "  [OK] systemctl reload sshtun (SIGHUP) reloaded config in-place (MainPID=${pid_after})"
+    docker exec "$cname" sh -c 'cat <<EOF > /etc/sshtun/conf.d/10-extra.toml
+[[hosts]]
+id = "confd-host"
+hostname = "203.0.113.100"
+port = 22
+username = "ops"
+[hosts.auth]
+type = "agent"
+EOF'
+    docker exec "$cname" sshtun --json config reload | grep -q '"hosts_count": 2'
+    docker exec "$cname" sshtun --json host list | grep -q "confd-host"
+    docker exec "$cname" test -s /var/lib/sshtun/audit.jsonl
+    echo "  [OK] SIGHUP + sshtun config reload + conf.d/*.toml + audit.jsonl verified (MainPID=${pid_after})"
 
     # 6. Run full PTY interactive wizard (all 4 modes) + TUI SIGTERM recovery inside container!
     docker exec "$cname" python3 /opt/phase2_pty_test.py /usr/bin/sshtun

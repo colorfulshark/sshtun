@@ -167,10 +167,11 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="sshtun-pty-") as tmpdir:
         sock = os.path.join(tmpdir, "sshtun.sock")
-        db = os.path.join(tmpdir, "sshtun.db")
+        cfg = os.path.join(tmpdir, "config.toml")
+        audit = os.path.join(tmpdir, "audit.jsonl")
 
         daemon = subprocess.Popen(
-            [bin_path, "daemon", "--socket", sock, "--db", db],
+            [bin_path, "daemon", "--socket", sock, "--config", cfg, "--audit-log", audit],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )

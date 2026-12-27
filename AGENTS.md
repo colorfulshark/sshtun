@@ -2,7 +2,7 @@
 
 ## 概述
 
-本方案采用 **「Rust 核心守护进程（Core Daemon）+ 本地 IPC + 平台原生表现层（Native GUI / 交互式 CLI）」** 的分层解耦架构。核心隧道引擎、连接池、状态机与持久化完全由 Rust 统一实现；桌面端各平台仅编写极薄的原生 UI 壳层通过本地 IPC 驱动守护进程；Linux 无桌面服务器仅部署无 GUI 依赖的静态核心包，通过 `systemd` 与三态交互式 CLI（非交互命令 + 向导 + 全屏 TUI）完成全生命周期管理。
+本方案采用 **「Rust 核心守护进程（Core Daemon）+ 本地 IPC + 平台原生表现层（Native GUI / 交互式 CLI）」** 的分层解耦架构。核心隧道引擎、连接池、状态机与纯文本持久化完全由 Rust 统一实现；桌面端各平台仅编写极薄的原生 UI 壳层通过本地 IPC 驱动守护进程；Linux 无桌面服务器仅部署无 GUI 依赖的静态核心包，通过 `systemd` 与三态交互式 CLI（非交互命令 + 向导 + 全屏 TUI）完成全生命周期管理。
 
 ### 核心目标
 
@@ -10,7 +10,8 @@
 2. **四种隧道模式**：完整支持 `L-R`（本地转发）、`R-L`（远程转发）、`-D`（本地动态 SOCKS5）、`-R`（远程动态 SOCKS5）。
 3. **原生桌面体验**：桌面端采用对应操作系统的原生 GUI 框架开发，拒绝 WebView/Electron。
 4. **服务器极致运维**：无桌面环境通过 `systemd` 后台常驻，CLI 支持脚本非交互、向导式交互配置与全屏 TUI 控制台。
-5. **标准打包与双架构**：打包为各平台标准安装包格式，全面支持 `x86_64` 与 `arm64` 架构。
+5. **纯文本透明存储**：零数据库依赖，全部配置与数据以人类可读的纯文本文件（TOML / JSONL）保存，天然契合版本控制与运维自动化。
+6. **标准打包与双架构**：打包为各平台标准安装包格式，全面支持 `x86_64` 与 `arm64` 架构。
 
 ---
 
@@ -20,9 +21,9 @@
 
 | 层级 | 模块 / 形态 | 实现语言与技术栈 | 职责边界 |
 | :--- | :--- | :--- | :--- |
-| **核心引擎层** | `sshtun-core` | Rust (`russh`, `tokio`, `rusqlite`) | SSH 协议栈、4 种隧道数据面、连接复用、`ProxyJump`、自动重连、SOCKS5 引擎、指标统计 |
+| **核心引擎层** | `sshtun-core` | Rust (`russh`, `tokio`, `serde`, `toml`) | SSH 协议栈、4 种隧道数据面、连接复用、`ProxyJump`、自动重连、SOCKS5 引擎、纯文本配置引擎与指标统计 |
 | **通信协议层** | `sshtun-ipc` | Rust (JSON-RPC 2.0 over Framed Stream) | 跨平台本地 IPC 传输（UDS / Named Pipe）、事件流订阅、鉴权、跨语言 Schema 导出 |
-| **常驻服务层** | `sshtun daemon` | Rust (`sd-notify`, `windows-service`) | 加载配置、托管隧道生命周期、监听本地 IPC、对接 `systemd` / `launchd` / Windows 服务或用户态后台 |
+| **常驻服务层** | `sshtun daemon` | Rust (`sd-notify`, `windows-service`) | 加载纯文本配置、托管隧道生命周期、监听本地 IPC、对接 `systemd` / `launchd` / Windows 服务或用户态后台 |
 | **命令行与交互层** | `sshtun` (CLI / Wizard / TUI) | Rust (`clap` v4, `inquire`, `ratatui`, `crossterm`) | 全平台通用管理 CLI，支持脚本非交互、向导式配置与全屏 TUI 控制台，统一经 IPC 控制 Daemon |
 | **桌面原生层** | Windows / macOS / Linux GUI | WinUI 3 / SwiftUI+AppKit / GTK4+libadwaita | 纯展示与交互壳层（系统托盘、主窗口、表单校验、系统通知、指纹确认弹窗），零隧道业务逻辑 |
 
@@ -30,7 +31,7 @@
 
 * **生命周期解耦**：关闭桌面窗口或退出 TUI 不会中断正在运行的 SSH 隧道；同一台机器可同时使用原生 GUI 和 CLI 协同管理。
 * **零跨端逻辑漂移**：所有重连策略、加密逻辑、端口转发行为只在 Rust 中写一次，三端桌面与服务器行为 100% 一致。
-* **服务器极简部署**：Linux 服务器安装时完全不引入 GTK/X11/Wayland 等图形依赖。
+* **服务器极简部署**：Linux 服务器安装时完全不引入 GTK/X11/Wayland 或数据库 C 库依赖。
 
 ---
 
@@ -56,11 +57,13 @@
   * 开启协议层 Keepalive（`keepalive@openssh.com`），断链后采用 **指数退避 + 随机抖动（Exponential Backoff + Jitter）** 自动重建；桌面端监听 OS 休眠唤醒与网络接口切换事件，触发即时重探。
 * **认证、主机密钥与凭据存储**：
   * 支持 Ed25519 / ECDSA / RSA 私钥（含 Passphrase）、密码认证、以及原生 SSH Agent 转发与接入（Unix `SSH_AUTH_SOCK`、Windows `\\.\pipe\openssh-ssh-agent`）。
-  * 主机密钥校验采用 **TOFU（Trust On First Use）**，兼容解析标准 `~/.ssh/known_hosts`；首次遇到未知指纹时挂起握手并通过 IPC 通知 GUI 弹窗或 CLI/TUI 交互确认（服务器非交互模式支持 `strict` / `accept-new` 策略）。
-  * 敏感凭据（密钥口令/密码）：桌面端通过 `keyring` 存入系统钥匙串（macOS Keychain / Windows Credential Manager / Linux Secret Service）；无桌面 Linux 服务器优先推荐使用无口令受限权限私钥（`0600`）或由 `systemd-creds` 加密托管。
-* **配置持久化双轨制**：
-  * 运行态主存储采用 **SQLite（WAL 模式）** 存放主机配置、隧道定义与历史审计事件，保证桌面 GUI 与 CLI 并发读写安全。
-  * 原生支持 **TOML 声明式配置导入/导出（`sshtun config apply -f` / `export`）**，满足服务器基础设施即代码（IaC）与跨机器迁移需求。
+  * 主机密钥校验采用 **TOFU（Trust On First Use）**，直接兼容读写标准纯文本 `known_hosts` 格式；首次遇到未知指纹时挂起握手并通过 IPC 通知 GUI 弹窗或 CLI/TUI 交互确认（服务器非交互模式支持 `strict` / `accept-new` 策略）。
+  * 敏感凭据（密钥口令/密码）：绝不明文写入配置文件。桌面端通过 `keyring` 存入系统钥匙串（macOS Keychain / Windows Credential Manager / Linux Secret Service）；无桌面 Linux 服务器优先推荐使用无口令受限权限私钥（`0600`）或由 `systemd-creds` 加密托管。
+* **纯文本数据与配置持久化**：
+  * **单一事实来源（TOML）**：全面放弃关系型数据库，统一使用人类可读、支持 Git 版本控制的 **TOML** 纯文本保存全部配置与定义（如主配置 `config.toml`、`hosts.toml`、`tunnels.toml`，亦支持 `conf.d/*.toml` 分片加载）。
+  * **单写者与原子落盘**：所有 GUI、CLI、TUI 均通过 IPC 交由唯一的 `sshtun daemon` 统一写入，结合跨平台文件锁防止外部并发冲突；每次落盘严格执行 **「写入同目录临时文件 → `fsync` 刷盘 → 原子 `rename` 覆盖」**，并自动滚动保留最近备份（`.bak`），杜绝断电或进程崩溃导致的配置损坏。
+  * **人工编辑与热重载**：用户可直接使用 `vim`/编辑器修改 TOML 文件，通过 `systemctl reload sshtun`（`SIGHUP`）或 `sshtun config reload` 触发语法与逻辑预检，校验通过后平滑差量生效。
+  * **审计与历史事件（JSONL）**：连接历史、状态变更与审计记录以 **JSON Lines (`.jsonl`)** 纯文本格式追加写入，内置按文件大小与保留天数的自动日志轮转，便于直接用 `jq`、`grep` 或日志采集器分析。
 
 ---
 
@@ -83,7 +86,7 @@
   * `system.ping` / `system.version` / `system.shutdown` / `system.probe_port`（探测本地端口占用）
   * `host.list` / `host.upsert` / `host.delete` / `host.test`
   * `tunnel.list` / `tunnel.upsert` / `tunnel.delete` / `tunnel.start` / `tunnel.stop` / `tunnel.restart`
-  * `config.preview_ssh_config` / `config.import_ssh_config` / `config.apply_toml` / `config.export_toml`
+  * `config.preview_ssh_config` / `config.import_ssh_config` / `config.reload` / `config.apply_toml` / `config.export_toml`
   * `auth.respond_challenge`：统一响应 Daemon 推送的交互挑战（TOFU 指纹确认、临时私钥口令输入），多客户端在线时支持「一处审批、其余客户端自动关闭弹窗」。
   * `events.subscribe`：订阅实时推送事件（隧道状态变更、每秒带宽/活跃连接数快照、日志流、主机指纹 TOFU 确认请求 `auth.host_key_verify`）。
 * **Schema 单一事实来源**：在 `sshtun-ipc` 中为所有请求/响应/事件结构体标注 `schemars::JsonSchema`，构建阶段自动生成 JSON Schema，用于校验或生成 Swift（`Codable`）与 C#（`System.Text.Json` Source Generator）的 DTO 定义，杜绝跨语言字段不一致。
@@ -186,7 +189,7 @@ sshtun down webhook               # 停止隧道
 sshtun status                     # 表格展示状态、模式、端点、实时速率、累计流量、重连次数
 sshtun status --json              # 供 Prometheus / Zabbix / Shell 脚本采集
 sshtun logs db-prod -f --lines 50 # 实时跟踪指定隧道日志
-sshtun config apply -f /etc/sshtun/tunnels.toml
+sshtun config reload              # 手动编辑纯文本 TOML 后校验并热重载
 ```
 
 #### 2.2 向导式交互配置（`inquire`）
@@ -214,9 +217,9 @@ sshtun config apply -f /etc/sshtun/tunnels.toml
 sshtun/
 ├── Cargo.toml                  # Rust Workspace 根配置
 ├── crates/
-│   ├── sshtun-core/            # SSH 客户端、4 种隧道实现、SOCKS5 引擎、连接池、SQLite/TOML 存储
+│   ├── sshtun-core/            # SSH 客户端、4 种隧道实现、SOCKS5 引擎、连接池、TOML 原子存储与 JSONL 审计
 │   ├── sshtun-ipc/             # JSON-RPC 2.0 协议定义、UDS/Named Pipe 传输层、JSON Schema 生成器
-│   ├── sshtun-daemon/          # 守护进程主循环、systemd sd-notify、信号处理、安全权限校验
+│   ├── sshtun-daemon/          # 守护进程主循环、systemd sd-notify、信号热重载、安全权限校验
 │   ├── sshtun-tui/             # ratatui 全屏控制台（状态机、IPC 事件桥接、组件与模态表单）
 │   ├── sshtun-cli/             # 统一入口二进制 `sshtun`（daemon / 非交互命令 / inquire 向导 / TUI 入口）
 │   └── sshtun-gui-linux/       # Linux 原生桌面应用 `sshtun-desktop`（GTK 4 + libadwaita + ksni）
@@ -242,7 +245,7 @@ sshtun/
 | :--- | :--- | :--- | :--- | :--- |
 | **Windows** | `x86_64`<br>`arm64` | **`.msi`**（主推）<br>`.msix`（可选） | GitHub Actions `windows-latest` + `windows-11-arm` 编译 Rust MSVC 目标与 WinUI 3 NativeAOT；使用 **WiX Toolset v4** 生成 `.msi` | 自动注册系统 PATH、创建开始菜单快捷方式、可选开机自启；Authenticode 代码签名消除 SmartScreen 拦截 |
 | **macOS** | `x86_64`<br>`arm64`<br>*(Universal2)* | **`.dmg`**（桌面主推）<br>`.pkg`（企业/CLI） | 编译 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，用 `lipo` 合并 `sshtun` 核心与 SwiftUI App 为 **Universal2** 单包；`create-dmg` / `pkgbuild` 封装 | Developer ID 签名 + Apple `notarytool` 公证 + `stapler` 装订；不启用受限 Mac App Store Sandbox，确保正常读取 `~/.ssh/` 与 `SSH_AUTH_SOCK` |
-| **Linux Server** | `x86_64`<br>`arm64` | **`.deb`**<br>**`.rpm`**<br>`.tar.gz` | 编译 `x86_64-unknown-linux-musl` 与 `aarch64-unknown-linux-musl` 零依赖静态二进制；通过 **`nFPM`** 同步产出 `.deb` 与 `.rpm` | 内置 `postinstall` 自动创建 `sshtun` 系统用户/组并 `systemctl daemon-reload`；`preremove` 安全停止服务；彻底摆脱 `glibc` 版本冲突 |
+| **Linux Server** | `x86_64`<br>`arm64` | **`.deb`**<br>**`.rpm`**<br>`.tar.gz` | 编译 `x86_64-unknown-linux-musl` 与 `aarch64-unknown-linux-musl` 零依赖静态二进制；通过 **`nFPM`** 同步产出 `.deb` 与 `.rpm` | 内置 `postinstall` 自动创建 `sshtun` 系统用户/组并 `systemctl daemon-reload`；`preremove` 安全停止服务；彻底摆脱 `glibc` 与数据库 C 库冲突 |
 | **Linux Desktop** | `x86_64`<br>`arm64` | **`.deb`**<br>**`.rpm`**<br>**Flatpak** | 在 `ubuntu-24.04` 与 `ubuntu-24.04-arm` 原生 Runner 编译 `sshtun-gui-linux`；`nFPM` 生成 `sshtun-desktop`（`Depends: sshtun, libgtk-4-1, libadwaita-1-0`） | 附带 `.desktop` 启动器、SVG 图标与 `systemd --user` 单元；同步提供 **Flatpak** 解决不同发行版 GTK4/libadwaita 版本碎片化 |
 
 ---
@@ -252,11 +255,11 @@ sshtun/
 每个阶段结束均应沉淀完整的**阶段工作总结与复现文档**（包含环境依赖版本、构建命令、配置文件样例与自动化测试报告），确保第三方可独立复现该阶段全部产出。
 
 1. **Phase 1：核心引擎与四种隧道模式闭环（`sshtun-core`）**
-   * 完成 `russh` 连接复用、`ProxyJump`、Keepalive 指数退避重连及 `L-R`、`R-L`、`-D`、`-R` 四种模式实现（含 `-R` 的本地 SOCKS5 解析器与 CIDR ACL）。
+   * 完成 `russh` 连接复用、`ProxyJump`、Keepalive 指数退避重连、TOML 纯文本原子存储及 `L-R`、`R-L`、`-D`、`-R` 四种模式实现（含 `-R` 的本地 SOCKS5 解析器与 CIDR ACL）。
    * **验收标准**：基于 Docker 搭建多容器集成测试网络（模拟本地局域网 + 跳板机 + 远端内网），四种模式自动化端到端吞吐、断网重连恢复及 ACL 拦截测试 100% 通过。
 2. **Phase 2：守护进程、IPC 与 Linux Server 完整交付（`sshtun-ipc` / `sshtun-daemon` / `sshtun-cli` / `sshtun-tui`）**
-   * 完成 UDS/Named Pipe IPC 协议、SQLite+TOML 配置引擎、`systemd` 单元与 `sd-notify` 集成，以及三态 CLI（非交互命令、`inquire` 向导与 `ratatui` TUI）。
-   * **验收标准**：通过 `nFPM` 产出 `x86_64` 与 `arm64` 的 `.deb`/`.rpm`，在 Debian/Ubuntu 与 RHEL/Rocky 洁净容器中完成安装、`systemctl enable --now sshtun`；验证向导式创建四种隧道、TUI 实时监控与异常退出终端恢复、以及 `--non-interactive` 管道防阻塞。
+   * 完成 UDS/Named Pipe IPC 协议、TOML 纯文本配置热重载与 JSONL 审计日志、`systemd` 单元与 `sd-notify` 集成，以及三态 CLI（非交互命令、`inquire` 向导与 `ratatui` TUI）。
+   * **验收标准**：通过 `nFPM` 产出 `x86_64` 与 `arm64` 的 `.deb`/`.rpm`，在 Debian/Ubuntu 与 RHEL/Rocky 洁净容器中完成安装、`systemctl enable --now sshtun`；验证向导式创建四种隧道、手工编辑 TOML 热重载、TUI 实时监控与异常退出终端恢复、以及 `--non-interactive` 管道防阻塞。
 3. **Phase 3：Linux 原生桌面端交付（`sshtun-gui-linux`）**
    * 基于 `gtk4-rs` + `libadwaita-rs` + `ksni` 实现主界面、托盘常驻、实时流量监控、TOFU 指纹弹窗与 `~/.ssh/config` 导入向导。
    * **验收标准**：在 Wayland 与 X11（GNOME/KDE）环境下验证窗口关闭保活、托盘启停、深浅色切换及 `sshtun-desktop` 安装包 / Flatpak 正常安装运行。

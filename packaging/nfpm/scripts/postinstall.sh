@@ -14,15 +14,14 @@ if ! getent passwd sshtun >/dev/null 2>&1; then
         || true
 fi
 
-mkdir -p /etc/sshtun/keys /var/lib/sshtun
-chown root:sshtun /etc/sshtun /etc/sshtun/keys
-chmod 0750 /etc/sshtun /etc/sshtun/keys
+mkdir -p /etc/sshtun/keys /etc/sshtun/conf.d /var/lib/sshtun
+chown sshtun:sshtun /etc/sshtun /var/lib/sshtun
+chown root:sshtun /etc/sshtun/keys /etc/sshtun/conf.d
+chmod 0750 /etc/sshtun /etc/sshtun/keys /etc/sshtun/conf.d /var/lib/sshtun
 if [ -f /etc/sshtun/config.toml ]; then
-    chown root:sshtun /etc/sshtun/config.toml
+    chown sshtun:sshtun /etc/sshtun/config.toml
     chmod 0640 /etc/sshtun/config.toml
 fi
-chown sshtun:sshtun /var/lib/sshtun
-chmod 0750 /var/lib/sshtun
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true

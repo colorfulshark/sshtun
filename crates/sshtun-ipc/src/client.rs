@@ -15,7 +15,8 @@ use crate::protocol::{
     ApplyTomlParams, ApplyTomlResult, ConflictPolicy, DeleteResult, ExportTomlResult,
     HostListResult, HostUpsertParams, IdParam, ImportSshConfigParams, ImportSshConfigResult,
     IpcEvent, LogsTailParams, LogsTailResult, OkResult, PingResult, PreviewSshConfigParams,
-    ProbePortParams, ProbePortResult, RespondChallengeParams, RespondChallengeResult, RpcRequest,
+    ProbePortParams, ProbePortResult, ReloadConfigResult, RespondChallengeParams,
+    RespondChallengeResult, RpcRequest,
     RpcResponse, ServerMessage, SubscribeEventsParams, TriggerReconnectParams,
     TriggerReconnectResult, TunnelControlParams, TunnelControlResult, TunnelListResult,
     TunnelUpsertParams, VersionResult,
@@ -265,6 +266,10 @@ impl IpcClient {
     pub async fn export_toml(&self) -> IpcResult<ExportTomlResult> {
         self.call("config.export_toml", &serde_json::json!({}))
             .await
+    }
+
+    pub async fn reload_config(&self) -> IpcResult<ReloadConfigResult> {
+        self.call("config.reload", &serde_json::json!({})).await
     }
 
     pub async fn respond_challenge(

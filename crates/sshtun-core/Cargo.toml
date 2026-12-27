@@ -10,7 +10,6 @@ description = "Core SSH tunnel engine supporting L-R, R-L, -D, and -R reverse SO
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 russh = { workspace = true }
-rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }

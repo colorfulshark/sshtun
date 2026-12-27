@@ -72,7 +72,7 @@ pub enum CoreError {
     InvalidConfig(String),
 
     #[error("Storage error: {0}")]
-    Storage(#[from] rusqlite::Error),
+    Storage(String),
 
     #[error("TOML serialization error: {0}")]
     TomlSerialize(#[from] toml::ser::Error),

@@ -15,7 +15,7 @@ Phase 1 已完整交付纯 Rust SSH 隧道核心引擎 crate `sshtun-core` 及�
 - **认证、TOFU 主机校验与双轨持久化**：
   - 支持 Ed25519 / ECDSA / RSA 私钥（含 Passphrase 与 `best_supported_rsa_hash` 协商）、密码认证、以及跨平台 SSH Agent（Unix `SSH_AUTH_SOCK` / Windows Named Pipe）。
   - 兼容标准 `~/.ssh/known_hosts` 的 TOFU 主机密钥校验（`Strict` / `AcceptNew` / `Interactive` 回调 / `InsecureAcceptAll`），检测密钥变更并阻断潜在 MITM 攻击。
-  - SQLite（WAL 模式，外键级联 + 审计日志）与 TOML 声明式配置双轨持久化，并内置 `~/.ssh/config` 导入解析器（兼容四种转发指令）。
+  - 纯文本透明存储：单一事实来源 TOML 原子落盘（跨平台文件锁 + 同目录临时文件 + `fsync` + 滚动 `.bak` 备份 + 原子 `rename`，支持 `hosts.toml`/`tunnels.toml`/`conf.d/*.toml` 分片与热重载）+ JSON Lines (`.jsonl`) 审计日志自动轮转，零数据库及 C 库依赖，并内置 `~/.ssh/config` 导入解析器（兼容四种转发指令）。
   - 全链路实时流量字节与活跃连接数原子计量（`TunnelMetrics`）及事件广播（`CoreEvent`）。
 
 ---
@@ -34,7 +34,7 @@ sshtun/
 │   │   ├── acl.rs                            # -R 本地侧 CIDR 白名单 ACL 与防 DNS Rebinding 校验
 │   │   ├── socks5.rs                         # 内置异步 SOCKS5 引擎（RFC 1928 + RFC 1929）
 │   │   ├── host_key.rs                       # TOFU known_hosts 与交互式挑战回调
-│   │   ├── storage.rs                        # SQLite (WAL) 存储与审计事件
+│   │   ├── storage.rs                        # 纯文本 TOML 原子存储（含 conf.d/、.bak）与 JSONL 审计轮转
 │   │   ├── manager.rs                        # TunnelManager 状态机、指数退避重连与指标广播
 │   │   ├── config/
 │   │   │   ├── mod.rs
@@ -80,9 +80,8 @@ sshtun/
 | 测试容器镜像 | `alpine:latest` + OpenSSH `10.3_p1` + Python `3.14` | 真实 OpenSSH 服务端验证 |
 | `russh` | `0.67.1` | 纯 Rust 异步 SSH 协议栈与密钥/Agent 模块 |
 | `tokio` | `1.55.0` | 异步运行时与网络 IO |
-| `rusqlite` | `0.44.0` (`bundled`) | 内置 SQLite WAL 模式持久化 |
 | `ipnet` | `2.12.3` | IPv4/IPv6 CIDR 匹配 |
-| `toml` | `1.2.3+spec-1.1.0` | TOML 声明式配置导入导出 |
+| `toml` | `1.2.3+spec-1.1.0` | 纯文本 TOML 原子配置引擎 |
 
 ---
 
@@ -138,7 +137,7 @@ bash scripts/run_phase1_e2e.sh
 | :--- | :--- | :--- |
 | `cidr_acl_allows_and_denies_properly` | 空列表 fail-closed、IPv4/IPv6 CIDR、IPv4-mapped IPv6 防绕过、非法 CIDR 报错 | PASS |
 | `declarative_toml_roundtrip_and_cycle_detection` | TOML 序列化/反序列化、`ProxyJump` 环路检测、`examples/sshtun.phase1.toml` 校验 | PASS |
-| `sqlite_wal_store_crud_and_declarative_apply` | SQLite WAL 建表、CRUD、声明式事务覆盖（prune）、审计事件记录 | PASS |
+| `pure_text_toml_atomic_store_conf_d_backups_and_jsonl_rotation` | 纯文本 TOML 原子落盘、滚动 `.bak`、`conf.d/*.toml` 合并、非法 TOML 拦截与 JSONL 大小轮转 | PASS |
 | `ssh_config_parser_extracts_all_four_modes` | `~/.ssh/config` 解析 `ProxyJump` 与全部 4 种转发模式 | PASS |
 | `forward_registry_normalizes_addresses` | OpenSSH `forwarded-tcpip` 地址归一化（`localhost`/`127.0.0.1`/`::1`/`0.0.0.0`） | PASS |
 | `backoff_delay_respects_exponential_bounds` | 指数退避增长与上限封顶 | PASS |

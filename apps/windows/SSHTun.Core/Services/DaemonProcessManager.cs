@@ -73,7 +73,7 @@ public sealed class DaemonProcessManager
     public async Task<bool> EnsureDaemonRunningAsync(
         string endpoint,
         string? explicitExePath = null,
-        string? dbPath = null,
+        string? configPath = null,
         CancellationToken cancellationToken = default)
     {
         if (await IsDaemonReachableAsync(endpoint, cancellationToken).ConfigureAwait(false))
@@ -99,10 +99,10 @@ public sealed class DaemonProcessManager
         psi.ArgumentList.Add("daemon");
         psi.ArgumentList.Add("--socket");
         psi.ArgumentList.Add(endpoint);
-        if (!string.IsNullOrWhiteSpace(dbPath))
+        if (!string.IsNullOrWhiteSpace(configPath))
         {
-            psi.ArgumentList.Add("--db");
-            psi.ArgumentList.Add(dbPath);
+            psi.ArgumentList.Add("--config");
+            psi.ArgumentList.Add(configPath);
         }
 
         _ownedProcess = Process.Start(psi);

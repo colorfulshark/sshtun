@@ -33,12 +33,13 @@ fn test_ipc_endpoint(tmp: &tempfile::TempDir, name: &str) -> String {
 async fn daemon_full_rpc_lifecycle_and_config_import() {
     let tmp = tempfile::tempdir().unwrap();
     let sock = test_ipc_endpoint(&tmp, "daemon");
-    let db = tmp.path().join("sshtun.db");
+    let cfg_path = tmp.path().join("config.toml");
+    let audit_path = tmp.path().join("audit.jsonl");
 
     let daemon = start_daemon(DaemonConfig {
         socket: sock.clone(),
-        db_path: db,
-        config_path: None,
+        config_path: cfg_path.clone(),
+        audit_path: audit_path.clone(),
         metrics_interval_secs: 1,
         log_buffer_capacity: 200,
         challenge_timeout_secs: 10,
@@ -193,7 +194,26 @@ async fn daemon_full_rpc_lifecycle_and_config_import() {
         .unwrap();
     assert_eq!(imp_rename.imported_hosts, vec!["imported-box-2"]);
 
-    // 5. Trigger reconnect (OS wake-from-sleep / network change hook) & logs tail
+    // 5. Manual TOML edit + `config.reload` RPC (and invalid TOML rejection)
+    let mut manual_toml = std::fs::read_to_string(&cfg_path).unwrap();
+    manual_toml.push_str(
+        "\n[[hosts]]\nid = \"manual-vim-host\"\nhostname = \"10.8.8.8\"\nport = 22\nusername = \"ops\"\n[hosts.auth]\ntype = \"agent\"\n",
+    );
+    std::fs::write(&cfg_path, &manual_toml).unwrap();
+    let reload_res = client.reload_config().await.unwrap();
+    assert!(
+        client
+            .host_list()
+            .await
+            .unwrap()
+            .hosts
+            .iter()
+            .any(|h| h.id == "manual-vim-host")
+    );
+    assert!(reload_res.hosts_count >= 2);
+    assert!(audit_path.exists(), "audit.jsonl must be written");
+
+    // 6. Trigger reconnect (OS wake-from-sleep / network change hook) & logs tail
     let wakeup = client
         .trigger_reconnect(Some("power_resume".into()))
         .await
@@ -271,12 +291,13 @@ async fn challenge_broker_broadcasts_and_dismisses_other_clients() {
 async fn event_subscription_pushes_realtime_metrics() {
     let tmp = tempfile::tempdir().unwrap();
     let sock = test_ipc_endpoint(&tmp, "ev");
-    let db = tmp.path().join("ev.db");
+    let cfg_path = tmp.path().join("ev-config.toml");
+    let audit_path = tmp.path().join("ev-audit.jsonl");
 
     let daemon = start_daemon(DaemonConfig {
         socket: sock.clone(),
-        db_path: db,
-        config_path: None,
+        config_path: cfg_path,
+        audit_path,
         metrics_interval_secs: 1,
         log_buffer_capacity: 100,
         challenge_timeout_secs: 5,

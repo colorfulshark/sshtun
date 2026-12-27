@@ -28,13 +28,13 @@ public class DaemonPipeIntegrationTests
 
         var tempDir = Path.Combine(Path.GetTempPath(), $"sshtun-win-e2e-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
-        var dbPath = Path.Combine(tempDir, "sshtun.db");
+        var configPath = Path.Combine(tempDir, "config.toml");
         var pipeEndpoint = $@"\\.\pipe\sshtun-cs-e2e-{Environment.ProcessId}-{Guid.NewGuid():N}";
 
         var daemonMgr = new DaemonProcessManager();
         try
         {
-            var started = await daemonMgr.EnsureDaemonRunningAsync(pipeEndpoint, daemonExe, dbPath);
+            var started = await daemonMgr.EnsureDaemonRunningAsync(pipeEndpoint, daemonExe, configPath);
             Assert.True(started, $"Failed to start sshtun.exe daemon at {pipeEndpoint}");
 
             await using var client = await NamedPipeIpcClient.ConnectAsync(pipeEndpoint);

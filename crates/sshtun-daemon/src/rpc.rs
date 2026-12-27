@@ -477,6 +477,30 @@ async fn dispatch_inner(
                 warnings,
             })
         }
+        "config.reload" => {
+            let summary = state
+                .manager
+                .reload_from_disk()
+                .await
+                .map_err(map_core_err)?;
+            let entry = sshtun_ipc::LogEntry {
+                timestamp: chrono::Utc::now(),
+                tunnel_id: None,
+                host_id: None,
+                level: sshtun_core::LogLevel::Info,
+                message: format!(
+                    "Hot-reloaded TOML config (hosts={}, tunnels={}, started={}, restarted={}, stopped={})",
+                    summary.hosts_count,
+                    summary.tunnels_count,
+                    summary.tunnels_started.len(),
+                    summary.tunnels_restarted.len(),
+                    summary.tunnels_stopped.len(),
+                ),
+            };
+            state.logs.push(entry.clone());
+            let _ = state.ipc_events_tx.send(IpcEvent::Log(entry));
+            to_json(summary)
+        }
         "config.apply_toml" => {
             let p: ApplyTomlParams = parse_params(params)?;
             let cfg = DeclarativeConfig::from_toml_str(&p.toml).map_err(map_core_err)?;

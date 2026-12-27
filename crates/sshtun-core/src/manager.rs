@@ -18,8 +18,8 @@ use crate::credentials::{delete_secret, is_keyring_reference};
 use crate::error::{CoreError, CoreResult};
 use crate::host_key::HostKeyChallengeHandler;
 use crate::models::{
-    AuthMethod, CoreEvent, HostConfig, HostTestResult, LogLevel, ReconnectConfig, TunnelConfig,
-    TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
+    AuthMethod, CoreEvent, HostConfig, HostTestResult, LogLevel, ReconnectConfig, ReloadSummary,
+    TunnelConfig, TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
 };
 use crate::ssh::pool::SshSessionPool;
 use crate::storage::Store;
@@ -48,8 +48,8 @@ pub struct TunnelManager {
 }
 
 impl TunnelManager {
-    /// Create a new `TunnelManager` optionally backed by a SQLite `Store` and interactive
-    /// host key challenge handler.
+    /// Create a new `TunnelManager` optionally backed by a pure-text TOML/JSONL `Store`
+    /// and interactive host key challenge handler.
     pub fn new(
         store: Option<Arc<Store>>,
         interactive_handler: Option<Arc<dyn HostKeyChallengeHandler>>,
@@ -181,7 +181,7 @@ impl TunnelManager {
         Ok(self.tunnels.write().await.remove(tunnel_id).is_some())
     }
 
-    /// Apply a declarative TOML configuration into both the optional SQLite store and runtime state.
+    /// Apply a declarative TOML configuration into both the optional pure-text store and runtime state.
     pub async fn apply_declarative(&self, cfg: &DeclarativeConfig, prune: bool) -> CoreResult<()> {
         cfg.validate()?;
         if let Some(st) = &self.store {
@@ -233,6 +233,121 @@ impl TunnelManager {
             hosts: self.list_hosts().await,
             tunnels: self.list_tunnels().await,
         }
+    }
+
+    /// Pre-validate and smoothly hot-reload pure-text TOML files from disk (`config.toml`,
+    /// optional sibling `hosts.toml` / `tunnels.toml`, and `conf.d/*.toml`).
+    ///
+    /// - Rejects syntax or validation errors without disrupting any active tunnel.
+    /// - Leaves unchanged running tunnels completely untouched.
+    /// - Restarts running tunnels whose definition or parent host changed.
+    /// - Stops removed tunnels and starts newly added `auto_start = true` tunnels.
+    pub async fn reload_from_disk(&self) -> CoreResult<ReloadSummary> {
+        let Some(store) = &self.store else {
+            let cur = self.export_declarative().await;
+            return Ok(ReloadSummary {
+                hosts_count: cur.hosts.len(),
+                tunnels_count: cur.tunnels.len(),
+                ..Default::default()
+            });
+        };
+
+        let next = store.reload_from_disk()?;
+
+        let mut changed_hosts = std::collections::HashSet::new();
+        let mut removed_hosts = Vec::new();
+        {
+            let mut hosts = self.hosts.write().await;
+            let next_map: HashMap<String, HostConfig> = next
+                .hosts
+                .iter()
+                .map(|h| (h.id.clone(), h.clone()))
+                .collect();
+
+            for (id, old) in hosts.iter() {
+                match next_map.get(id) {
+                    None => removed_hosts.push(id.clone()),
+                    Some(new_h) if new_h != old => {
+                        changed_hosts.insert(id.clone());
+                    }
+                    _ => {}
+                }
+            }
+            *hosts = next_map;
+        }
+
+        for hid in &removed_hosts {
+            self.pool.disconnect_host(hid).await;
+        }
+        for hid in &changed_hosts {
+            self.pool.disconnect_host(hid).await;
+        }
+
+        let running_ids: std::collections::HashSet<String> = {
+            let running = self.running.read().await;
+            running
+                .iter()
+                .filter(|(_, e)| !e.task.is_finished())
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+
+        let mut to_stop = Vec::new();
+        let mut to_restart = Vec::new();
+        let mut to_start = Vec::new();
+        {
+            let mut tunnels = self.tunnels.write().await;
+            let next_map: HashMap<String, TunnelConfig> = next
+                .tunnels
+                .iter()
+                .map(|t| (t.id.clone(), t.clone()))
+                .collect();
+
+            for id in tunnels.keys() {
+                if !next_map.contains_key(id) && running_ids.contains(id) {
+                    to_stop.push(id.clone());
+                }
+            }
+
+            for (id, new_t) in &next_map {
+                match tunnels.get(id) {
+                    None => {
+                        if new_t.auto_start {
+                            to_start.push(id.clone());
+                        }
+                    }
+                    Some(old_t) => {
+                        let changed = old_t != new_t || changed_hosts.contains(&new_t.host_id);
+                        if changed && running_ids.contains(id) {
+                            to_restart.push(id.clone());
+                        } else if !running_ids.contains(id) && new_t.auto_start && !old_t.auto_start
+                        {
+                            to_start.push(id.clone());
+                        }
+                    }
+                }
+            }
+
+            *tunnels = next_map;
+        }
+
+        for id in &to_stop {
+            let _ = self.stop_tunnel(id).await;
+        }
+        for id in &to_restart {
+            let _ = self.restart_tunnel(id).await;
+        }
+        for id in &to_start {
+            let _ = self.start_tunnel(id).await;
+        }
+
+        Ok(ReloadSummary {
+            hosts_count: next.hosts.len(),
+            tunnels_count: next.tunnels.len(),
+            tunnels_started: to_start,
+            tunnels_restarted: to_restart,
+            tunnels_stopped: to_stop,
+        })
     }
 
     /// Test SSH connectivity and authentication for a host.

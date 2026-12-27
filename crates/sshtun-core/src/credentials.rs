@@ -2,7 +2,7 @@
 //!
 //! Desktop clients store sensitive secrets (SSH passwords, private key passphrases, SOCKS5
 //! passwords) in the OS keychain (Windows Credential Manager on Windows) and persist only a
-//! `keyring://<key>` reference inside SQLite / TOML configs. At connection time, `sshtun-core`
+//! `keyring://<key>` reference inside pure-text TOML configs. At connection time, `sshtun-core`
 //! transparently resolves `keyring://` references via this module.
 
 use crate::error::{CoreError, CoreResult};

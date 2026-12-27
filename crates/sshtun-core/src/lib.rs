@@ -11,7 +11,7 @@
 //! - Multi-hop `ProxyJump` chaining with cycle detection
 //! - Protocol keepalive (`keepalive@openssh.com`) and exponential backoff + jitter reconnection
 //! - TOFU `known_hosts` verification (`Strict`, `AcceptNew`, `Interactive`)
-//! - Dual-track persistence: SQLite (WAL mode) and declarative TOML import/export
+//! - Pure-text transparent persistence: atomic TOML config + `conf.d/*.toml` + JSONL audit log
 //! - OpenSSH `~/.ssh/config` parser
 
 pub mod acl;
@@ -34,7 +34,7 @@ pub use host_key::HostKeyChallengeHandler;
 pub use manager::{TunnelManager, compute_backoff_delay};
 pub use models::{
     AuditEvent, AuthMethod, CoreEvent, HostConfig, HostKeyChallenge, HostKeyDecision,
-    HostKeyPolicy, HostTestResult, KeepaliveConfig, LogLevel, ReconnectConfig, Socks5Auth,
-    TunnelConfig, TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
+    HostKeyPolicy, HostTestResult, KeepaliveConfig, LogLevel, ReconnectConfig, ReloadSummary,
+    Socks5Auth, TunnelConfig, TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
 };
-pub use storage::Store;
+pub use storage::{Store, StoreOptions};

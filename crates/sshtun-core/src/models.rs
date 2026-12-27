@@ -473,7 +473,7 @@ pub enum CoreEvent {
     HostKeyChallenge(HostKeyChallenge),
 }
 
-/// Persisted audit record stored in SQLite.
+/// Persisted audit record stored in JSON Lines (`.jsonl`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct AuditEvent {
     pub id: i64,
@@ -482,6 +482,16 @@ pub struct AuditEvent {
     pub entity_id: String,
     pub action: String,
     pub details: String,
+}
+
+/// Summary of a validated smooth-diff TOML hot reload.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ReloadSummary {
+    pub hosts_count: usize,
+    pub tunnels_count: usize,
+    pub tunnels_started: Vec<String>,
+    pub tunnels_restarted: Vec<String>,
+    pub tunnels_stopped: Vec<String>,
 }
 
 /// Result of testing connectivity to a configured host.

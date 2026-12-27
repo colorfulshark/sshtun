@@ -136,14 +136,27 @@ fn declarative_toml_roundtrip_and_cycle_detection() {
 }
 
 #[test]
-fn sqlite_wal_store_crud_and_declarative_apply() {
+fn pure_text_toml_atomic_store_conf_d_backups_and_jsonl_rotation() {
+    use sshtun_core::StoreOptions;
+
     let tmp = tempfile::tempdir().unwrap();
-    let db_path = tmp.path().join("sshtun.db");
-    let store = Store::open(&db_path).unwrap();
+    let cfg_path = tmp.path().join("config.toml");
+    let audit_path = tmp.path().join("audit.jsonl");
+
+    // Configure small audit threshold (200 bytes) to exercise JSONL rotation directly.
+    let store = Store::open_with_options(StoreOptions {
+        config_path: cfg_path.clone(),
+        audit_path: audit_path.clone(),
+        max_backups: 3,
+        max_audit_bytes: 200,
+        audit_retention_days: 30,
+    })
+    .unwrap();
 
     let h1 = sample_host("bastion", None);
     store.upsert_host(&h1).unwrap();
     assert_eq!(store.get_host("bastion").unwrap().unwrap().id, "bastion");
+    assert!(cfg_path.exists(), "config.toml must be written atomically");
 
     let t1 = TunnelConfig {
         id: "socks-d".into(),
@@ -161,6 +174,16 @@ fn sqlite_wal_store_crud_and_declarative_apply() {
     };
     store.upsert_tunnel(&t1).unwrap();
     assert_eq!(store.list_tunnels().unwrap().len(), 1);
+    assert!(
+        tmp.path().join("config.toml.bak").exists(),
+        "rolling .bak backup must be created on update"
+    );
+
+    // Ensure no leftover temp files remain in directory
+    for entry in std::fs::read_dir(tmp.path()).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.contains(".tmp."), "stray temp file left behind: {name}");
+    }
 
     let exported = store.export_declarative().unwrap();
     assert_eq!(exported.hosts.len(), 1);
@@ -176,7 +199,45 @@ fn sqlite_wal_store_crud_and_declarative_apply() {
     assert_eq!(store.list_hosts().unwrap().len(), 1);
     assert_eq!(store.list_hosts().unwrap()[0].id, "new-host");
     assert_eq!(store.list_tunnels().unwrap().len(), 0);
+
+    // Test conf.d/*.toml fragment merging + hot reload
+    let conf_d = tmp.path().join("conf.d");
+    std::fs::create_dir_all(&conf_d).unwrap();
+    std::fs::write(
+        conf_d.join("10-extra.toml"),
+        r#"
+[[hosts]]
+id = "frag-host"
+hostname = "10.9.9.9"
+port = 22
+username = "ops"
+[hosts.auth]
+type = "agent"
+"#,
+    )
+    .unwrap();
+    let reloaded = store.reload_from_disk().unwrap();
+    assert_eq!(reloaded.hosts.len(), 2);
+    assert!(store.get_host("frag-host").unwrap().is_some());
+
+    // Invalid TOML syntax in conf.d must fail pre-validation without corrupting live state
+    std::fs::write(conf_d.join("99-broken.toml"), "not valid [[[ toml").unwrap();
+    assert!(store.reload_from_disk().is_err());
+    assert_eq!(store.list_hosts().unwrap().len(), 2);
+    std::fs::remove_file(conf_d.join("99-broken.toml")).unwrap();
+
+    // Verify JSONL audit log exists and size rotation produced at least one rotated file
+    assert!(audit_path.exists());
     assert!(!store.list_audit_events(10).unwrap().is_empty());
+    let rotated_count = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("audit.") && n.ends_with(".jsonl") && n != "audit.jsonl"
+        })
+        .count();
+    assert!(rotated_count >= 1, "expected rotated audit.*.jsonl file");
 }
 
 #[test]

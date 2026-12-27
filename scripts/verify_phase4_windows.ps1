@@ -43,13 +43,13 @@ try {
 
     $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("sshtun-win-smoke-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
-    $DbPath = Join-Path $TempDir "smoke.db"
+    $ConfigPath = Join-Path $TempDir "config.toml"
     $ReportPath = Join-Path $TempDir "smoke-report.json"
     $PipeName = "\\.\pipe\sshtun-smoke-$PID-" + [Guid]::NewGuid().ToString("N")
 
     $DaemonProc = $null
     try {
-        $DaemonProc = Start-Process -FilePath $DaemonExe -ArgumentList @("daemon", "--socket", $PipeName, "--db", $DbPath) -WindowStyle Hidden -PassThru
+        $DaemonProc = Start-Process -FilePath $DaemonExe -ArgumentList @("daemon", "--socket", $PipeName, "--config", $ConfigPath) -WindowStyle Hidden -PassThru
         Start-Sleep -Milliseconds 600
 
         # Seed a host & 4 tunnels via CLI before opening GUI

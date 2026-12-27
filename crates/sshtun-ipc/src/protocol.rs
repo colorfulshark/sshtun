@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sshtun_core::{
-    HostConfig, HostKeyChallenge, HostKeyDecision, HostTestResult, LogLevel,
+    HostConfig, HostKeyChallenge, HostKeyDecision, HostTestResult, LogLevel, ReloadSummary,
     SshConfigImportPreview, TunnelConfig, TunnelMetricsSnapshot, TunnelState, TunnelStatus,
 };
 
@@ -267,6 +267,8 @@ pub struct ExportTomlResult {
     pub toml: String,
 }
 
+pub type ReloadConfigResult = ReloadSummary;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RespondChallengeParams {
     pub challenge_id: String,
@@ -368,6 +370,7 @@ pub struct IpcSchemaCatalog {
     pub apply_toml_params: ApplyTomlParams,
     pub apply_toml_result: ApplyTomlResult,
     pub export_toml_result: ExportTomlResult,
+    pub reload_config_result: ReloadConfigResult,
     pub respond_challenge_params: RespondChallengeParams,
     pub respond_challenge_result: RespondChallengeResult,
     pub subscribe_events_params: SubscribeEventsParams,
