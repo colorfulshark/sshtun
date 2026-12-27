@@ -25,7 +25,7 @@ pub fn default_daemon_endpoint() -> String {
                 .to_string_lossy()
                 .into_owned();
         }
-        return "/tmp/sshtun.sock".to_string();
+        "/tmp/sshtun.sock".to_string()
     }
 
     #[cfg(target_os = "linux")]
@@ -278,6 +278,45 @@ mod unix_impl {
     pub async fn connect(endpoint: &str) -> IpcResult<IpcStream> {
         let stream = UnixStream::connect(endpoint).await?;
         Ok(stream)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+        use crate::transport::{PeerAuthPolicy, default_daemon_endpoint};
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn default_endpoint_uses_macos_application_support() {
+            if std::env::var("SSHTUN_SOCKET").is_err() {
+                let ep = default_daemon_endpoint();
+                assert!(
+                    ep.ends_with("Library/Application Support/sshtun/sshtun.sock"),
+                    "expected macOS Application Support socket path, got '{ep}'"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn uds_enforces_0600_and_peer_uid_verification() {
+            let dir = tempfile::tempdir().unwrap();
+            let sock = dir.path().join("sshtun-test.sock");
+            let ep = sock.to_string_lossy().into_owned();
+
+            let listener = IpcListener::bind(&ep, PeerAuthPolicy::user_only()).unwrap();
+            let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "expected 0600 permissions, got {:o}", mode);
+
+            let accept_task = tokio::spawn(async move {
+                let stream = listener.accept().await.unwrap();
+                let cred = stream.peer_cred().unwrap();
+                assert_eq!(cred.uid(), nix::unistd::Uid::current().as_raw());
+            });
+            let _client = connect(&ep).await.unwrap();
+            accept_task.await.unwrap();
+        }
     }
 }
 

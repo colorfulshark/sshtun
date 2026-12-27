@@ -178,7 +178,19 @@ impl TunnelManager {
         if let Some(st) = &self.store {
             st.delete_tunnel(tunnel_id)?;
         }
-        Ok(self.tunnels.write().await.remove(tunnel_id).is_some())
+        let removed = self.tunnels.write().await.remove(tunnel_id);
+        if let Some(ref tunnel) = removed {
+            match &tunnel.mode {
+                TunnelMode::LocalDynamic { auth: Some(a), .. }
+                | TunnelMode::RemoteDynamic { auth: Some(a), .. }
+                    if is_keyring_reference(&a.password) =>
+                {
+                    let _ = delete_secret(&a.password);
+                }
+                _ => {}
+            }
+        }
+        Ok(removed.is_some())
     }
 
     /// Apply a declarative TOML configuration into both the optional pure-text store and runtime state.

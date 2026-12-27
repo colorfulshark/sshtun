@@ -1,17 +1,20 @@
 //! Platform secure credential storage integration.
 //!
 //! Desktop clients store sensitive secrets (SSH passwords, private key passphrases, SOCKS5
-//! passwords) in the OS keychain (Windows Credential Manager on Windows) and persist only a
-//! `keyring://<key>` reference inside pure-text TOML configs. At connection time, `sshtun-core`
-//! transparently resolves `keyring://` references via this module.
+//! passwords) in the OS keychain (macOS Keychain on macOS, Windows Credential Manager on Windows)
+//! and persist only a `keyring://<key>` reference inside pure-text TOML configs. At connection
+//! time, `sshtun-core` transparently resolves `keyring://` references via this module.
 
 use crate::error::{CoreError, CoreResult};
 
 /// Prefix identifying a secret reference stored in the OS credential store.
 pub const KEYRING_PREFIX: &str = "keyring://";
 
-/// Windows Credential Manager TargetName prefix shared between the Rust daemon and WinUI 3 GUI.
+/// Credential TargetName / Account prefix shared between the Rust daemon and desktop GUIs.
 pub const CREDENTIAL_TARGET_PREFIX: &str = "SSHTun:";
+
+/// macOS Keychain `kSecAttrService` identifier shared between the Rust daemon and SwiftUI macOS App.
+pub const MACOS_KEYCHAIN_SERVICE: &str = "io.github.sshtun.SSHTun";
 
 /// Build a canonical `keyring://` reference string for an SSH host secret (`password` or `passphrase`).
 pub fn host_secret_reference(host_id: &str, kind: &str) -> String {
@@ -194,7 +197,249 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use crate::credentials::MACOS_KEYCHAIN_SERVICE;
+    use crate::error::{CoreError, CoreResult};
+
+    type CFTypeRef = *const c_void;
+    type CFAllocatorRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFDataRef = *const c_void;
+    type CFDictionaryRef = *const c_void;
+    type CFIndex = isize;
+    type OSStatus = i32;
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const ERR_SEC_DUPLICATE_ITEM: OSStatus = -25299;
+    const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: CFTypeRef;
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+
+        fn CFStringCreateWithBytes(
+            alloc: CFAllocatorRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> CFStringRef;
+        fn CFDataCreate(
+            allocator: CFAllocatorRef,
+            bytes: *const u8,
+            length: CFIndex,
+        ) -> CFDataRef;
+        fn CFDataGetLength(the_data: CFDataRef) -> CFIndex;
+        fn CFDataGetBytePtr(the_data: CFDataRef) -> *const u8;
+        fn CFDictionaryCreate(
+            allocator: CFAllocatorRef,
+            keys: *const CFTypeRef,
+            values: *const CFTypeRef,
+            num_values: CFIndex,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> CFDictionaryRef;
+        fn CFRelease(cf: CFTypeRef);
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecClass: CFTypeRef;
+        static kSecClassGenericPassword: CFTypeRef;
+        static kSecAttrService: CFTypeRef;
+        static kSecAttrAccount: CFTypeRef;
+        static kSecValueData: CFTypeRef;
+        static kSecReturnData: CFTypeRef;
+        static kSecMatchLimit: CFTypeRef;
+        static kSecMatchLimitOne: CFTypeRef;
+
+        fn SecItemAdd(attributes: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemUpdate(
+            query: CFDictionaryRef,
+            attributes_to_update: CFDictionaryRef,
+        ) -> OSStatus;
+        fn SecItemDelete(query: CFDictionaryRef) -> OSStatus;
+    }
+
+    struct CfOwned(CFTypeRef);
+
+    impl Drop for CfOwned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn cf_string(s: &str) -> CoreResult<CfOwned> {
+        let ptr = unsafe {
+            CFStringCreateWithBytes(
+                ptr::null(),
+                s.as_ptr(),
+                s.len() as CFIndex,
+                K_CF_STRING_ENCODING_UTF8,
+                0,
+            )
+        };
+        if ptr.is_null() {
+            return Err(CoreError::Io(std::io::Error::other(
+                "CFStringCreateWithBytes returned null",
+            )));
+        }
+        Ok(CfOwned(ptr))
+    }
+
+    fn cf_data(bytes: &[u8]) -> CoreResult<CfOwned> {
+        let ptr = unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex) };
+        if ptr.is_null() {
+            return Err(CoreError::Io(std::io::Error::other(
+                "CFDataCreate returned null",
+            )));
+        }
+        Ok(CfOwned(ptr))
+    }
+
+    fn cf_dict(pairs: &[(CFTypeRef, CFTypeRef)]) -> CoreResult<CfOwned> {
+        let keys: Vec<CFTypeRef> = pairs.iter().map(|(k, _)| *k).collect();
+        let values: Vec<CFTypeRef> = pairs.iter().map(|(_, v)| *v).collect();
+        let dict = unsafe {
+            CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                pairs.len() as CFIndex,
+                (&raw const kCFTypeDictionaryKeyCallBacks).cast::<c_void>(),
+                (&raw const kCFTypeDictionaryValueCallBacks).cast::<c_void>(),
+            )
+        };
+        if dict.is_null() {
+            return Err(CoreError::Io(std::io::Error::other(
+                "CFDictionaryCreate returned null",
+            )));
+        }
+        Ok(CfOwned(dict))
+    }
+
+    pub fn set_secret(target: &str, secret: &str) -> CoreResult<()> {
+        let service = cf_string(MACOS_KEYCHAIN_SERVICE)?;
+        let account = cf_string(target)?;
+        let data = cf_data(secret.as_bytes())?;
+
+        let add_attrs = unsafe {
+            cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.0),
+                (kSecAttrAccount, account.0),
+                (kSecValueData, data.0),
+            ])?
+        };
+
+        let status = unsafe { SecItemAdd(add_attrs.0, ptr::null_mut()) };
+        if status == ERR_SEC_SUCCESS {
+            return Ok(());
+        }
+        if status == ERR_SEC_DUPLICATE_ITEM {
+            let query = unsafe {
+                cf_dict(&[
+                    (kSecClass, kSecClassGenericPassword),
+                    (kSecAttrService, service.0),
+                    (kSecAttrAccount, account.0),
+                ])?
+            };
+            let update = unsafe { cf_dict(&[(kSecValueData, data.0)])? };
+            let upd_status = unsafe { SecItemUpdate(query.0, update.0) };
+            if upd_status == ERR_SEC_SUCCESS {
+                return Ok(());
+            }
+            return Err(CoreError::Io(std::io::Error::other(format!(
+                "SecItemUpdate failed for '{target}' with OSStatus {upd_status}"
+            ))));
+        }
+
+        Err(CoreError::Io(std::io::Error::other(format!(
+            "SecItemAdd failed for '{target}' with OSStatus {status}"
+        ))))
+    }
+
+    pub fn get_secret(target: &str) -> CoreResult<Option<String>> {
+        let service = cf_string(MACOS_KEYCHAIN_SERVICE)?;
+        let account = cf_string(target)?;
+
+        let query = unsafe {
+            cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.0),
+                (kSecAttrAccount, account.0),
+                (kSecReturnData, kCFBooleanTrue),
+                (kSecMatchLimit, kSecMatchLimitOne),
+            ])?
+        };
+
+        let mut result: CFTypeRef = ptr::null();
+        let status = unsafe { SecItemCopyMatching(query.0, &mut result) };
+        if status == ERR_SEC_ITEM_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERR_SEC_SUCCESS {
+            return Err(CoreError::Io(std::io::Error::other(format!(
+                "SecItemCopyMatching failed for '{target}' with OSStatus {status}"
+            ))));
+        }
+        if result.is_null() {
+            return Ok(Some(String::new()));
+        }
+
+        let owned = CfOwned(result);
+        let len = unsafe { CFDataGetLength(owned.0) };
+        if len <= 0 {
+            return Ok(Some(String::new()));
+        }
+        let ptr = unsafe { CFDataGetBytePtr(owned.0) };
+        if ptr.is_null() {
+            return Ok(Some(String::new()));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+        String::from_utf8(bytes.to_vec()).map(Some).map_err(|e| {
+            CoreError::InvalidConfig(format!(
+                "stored macOS Keychain credential '{target}' is not valid UTF-8: {e}"
+            ))
+        })
+    }
+
+    pub fn delete_secret(target: &str) -> CoreResult<bool> {
+        let service = cf_string(MACOS_KEYCHAIN_SERVICE)?;
+        let account = cf_string(target)?;
+
+        let query = unsafe {
+            cf_dict(&[
+                (kSecClass, kSecClassGenericPassword),
+                (kSecAttrService, service.0),
+                (kSecAttrAccount, account.0),
+            ])?
+        };
+
+        let status = unsafe { SecItemDelete(query.0) };
+        if status == ERR_SEC_ITEM_NOT_FOUND {
+            return Ok(false);
+        }
+        if status != ERR_SEC_SUCCESS {
+            return Err(CoreError::Io(std::io::Error::other(format!(
+                "SecItemDelete failed for '{target}' with OSStatus {status}"
+            ))));
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use crate::error::{CoreError, CoreResult};
 
@@ -227,9 +472,9 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn windows_credential_manager_roundtrip_and_cleanup() {
+    fn os_keychain_roundtrip_and_cleanup() {
         let key = format!("test/sshtun-cred-{}", uuid::Uuid::new_v4());
         let secret = "S3cr3t!P@ssphrase#2026-中文";
 

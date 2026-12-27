@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Intentionally NOT using Mac App Store Sandbox so SSHTun can read ~/.ssh/ and SSH_AUTH_SOCK -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
+    <!-- Hardened Runtime friendly entitlements for Developer ID distribution & Apple notarization -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+</dict>
+</plist>

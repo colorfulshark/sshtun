@@ -13,3 +13,5 @@ __pycache__/
 apps/windows/**/bin/
 apps/windows/**/obj/
 .vs/
+apps/macos/.build/
+apps/macos/.swiftpm/

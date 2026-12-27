@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+# Link bundled Universal2 `sshtun` CLI into /usr/local/bin/sshtun for enterprise / CLI installs.
+TARGET_BIN="/Applications/SSHTun.app/Contents/MacOS/sshtun"
+LINK_DIR="/usr/local/bin"
+LINK_PATH="${LINK_DIR}/sshtun"
+
+if [ -x "$TARGET_BIN" ]; then
+    mkdir -p "$LINK_DIR"
+    ln -sf "$TARGET_BIN" "$LINK_PATH"
+fi
+
+exit 0
