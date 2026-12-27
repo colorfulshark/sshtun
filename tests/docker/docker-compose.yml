@@ -1,0 +1,91 @@
+services:
+  bastion:
+    build:
+      context: .
+      dockerfile: Dockerfile.sshd
+    container_name: sshtun-bastion
+    hostname: bastion
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - ./.generated/authorized_keys:/etc/sshtun-keys/authorized_keys:ro
+    networks:
+      dmz_net:
+        ipv4_address: 172.30.10.10
+
+  remote-ssh:
+    build:
+      context: .
+      dockerfile: Dockerfile.sshd
+    container_name: sshtun-remote-ssh
+    hostname: remote-ssh
+    volumes:
+      - ./.generated/authorized_keys:/etc/sshtun-keys/authorized_keys:ro
+    networks:
+      dmz_net:
+        ipv4_address: 172.30.10.20
+      remote_net:
+        ipv4_address: 172.30.20.20
+
+  dmz-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sshtun-dmz-backend
+    hostname: dmz-backend
+    networks:
+      dmz_net:
+        ipv4_address: 172.30.10.30
+
+  remote-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sshtun-remote-backend
+    hostname: remote-backend
+    networks:
+      remote_net:
+        ipv4_address: 172.30.20.30
+
+  local-allowed:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sshtun-local-allowed
+    hostname: local-allowed
+    networks:
+      local_allowed_net:
+        ipv4_address: 172.30.30.10
+
+  local-blocked:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sshtun-local-blocked
+    hostname: local-blocked
+    networks:
+      local_blocked_net:
+        ipv4_address: 172.30.31.10
+
+networks:
+  dmz_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  remote_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.20.0/24
+  local_allowed_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.30.0/24
+  local_blocked_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.31.0/24

@@ -1,0 +1,53 @@
+name: "sshtun-desktop"
+arch: "${SSHTUN_ARCH}"
+platform: "linux"
+version: "${SSHTUN_VERSION}"
+section: "net"
+priority: "optional"
+maintainer: "SSHTun Contributors <ops@sshtun.dev>"
+description: |
+  Native GTK 4 + libadwaita desktop GUI for SSHTun SSH Tunnel Manager.
+  Connects to the local `sshtun` daemon over Unix Domain Socket and provides
+  a StatusNotifierItem tray, real-time traffic monitor, TOFU fingerprint dialog,
+  and ~/.ssh/config import wizard.
+vendor: "SSHTun"
+homepage: "https://github.com/sshtun/sshtun"
+license: "Apache-2.0 OR MIT"
+
+overrides:
+  deb:
+    depends:
+      - sshtun
+      - libgtk-4-1
+      - libadwaita-1-0
+  rpm:
+    depends:
+      - sshtun
+      - gtk4
+      - libadwaita
+
+contents:
+  - src: "${SSHTUN_DESKTOP_BIN}"
+    dst: "/usr/bin/sshtun-desktop"
+    file_info:
+      mode: 0755
+
+  - src: "packaging/linux-desktop/io.github.sshtun.SSHTun.desktop"
+    dst: "/usr/share/applications/io.github.sshtun.SSHTun.desktop"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/linux-desktop/io.github.sshtun.SSHTun.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/io.github.sshtun.SSHTun.svg"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/linux-desktop/io.github.sshtun.SSHTun.metainfo.xml"
+    dst: "/usr/share/metainfo/io.github.sshtun.SSHTun.metainfo.xml"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/sshtun-user.service"
+    dst: "/usr/lib/systemd/user/sshtun.service"
+    file_info:
+      mode: 0644

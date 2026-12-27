@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sshtun-core",
+    "crates/sshtun-ipc",
+    "crates/sshtun-daemon",
+    "crates/sshtun-tui",
+    "crates/sshtun-cli",
+    "crates/sshtun-gui-linux",
+]
+# Keep default workspace builds free of GTK4/X11/Wayland dependencies for headless servers.
+default-members = [
+    "crates/sshtun-core",
+    "crates/sshtun-ipc",
+    "crates/sshtun-daemon",
+    "crates/sshtun-tui",
+    "crates/sshtun-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+authors = ["SSHTun Contributors"]
+
+[workspace.dependencies]
+sshtun-core = { path = "crates/sshtun-core" }
+sshtun-ipc = { path = "crates/sshtun-ipc" }
+sshtun-daemon = { path = "crates/sshtun-daemon" }
+sshtun-tui = { path = "crates/sshtun-tui" }
+
+tokio = { version = "1.55", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+russh = "0.67"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
+toml = "1.2"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+ipnet = { version = "2.12", features = ["serde"] }
+rand = "0.10"
+dirs = "6"
+shellexpand = "3"
+clap = { version = "4.6", features = ["derive", "env"] }
+inquire = "0.9"
+ratatui = "0.30"
+crossterm = "0.29"
+sd-notify = "0.5"
+nix = { version = "0.31", features = ["user", "signal", "fs"] }
+gtk4 = { version = "0.11", features = ["v4_14"] }
+libadwaita = { version = "0.9", features = ["v1_5"] }
+ksni = { version = "0.4", features = ["tokio"] }

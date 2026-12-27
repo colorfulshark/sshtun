@@ -1,0 +1,8 @@
+# Default SSHTun declarative configuration (/etc/sshtun/config.toml)
+# Reload at runtime without dropping existing connections via:
+#   systemctl reload sshtun
+# Or apply changes over IPC via:
+#   sshtun config apply -f /etc/sshtun/config.toml
+version = 1
+hosts = []
+tunnels = []

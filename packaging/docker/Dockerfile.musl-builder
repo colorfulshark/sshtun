@@ -1,0 +1,47 @@
+FROM fedora:43
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+        zig cmake make perl-core gcc \
+    && dnf clean all
+
+RUN cat <<'EOF' > /usr/local/bin/zig-cc-x86_64-musl
+#!/usr/bin/env bash
+out=()
+skip=0
+for a in "$@"; do
+    if (( skip )); then skip=0; continue; fi
+    case "$a" in
+        --target=*) continue ;;
+        -target|--target) skip=1; continue ;;
+        *) out+=("$a") ;;
+    esac
+done
+exec zig cc -target x86_64-linux-musl -fno-sanitize=undefined "${out[@]}"
+EOF
+
+RUN cat <<'EOF' > /usr/local/bin/zig-cc-aarch64-musl
+#!/usr/bin/env bash
+out=()
+skip=0
+for a in "$@"; do
+    if (( skip )); then skip=0; continue; fi
+    case "$a" in
+        --target=*) continue ;;
+        -target|--target) skip=1; continue ;;
+        *) out+=("$a") ;;
+    esac
+done
+exec zig cc -target aarch64-linux-musl -fno-sanitize=undefined "${out[@]}"
+EOF
+
+RUN cat <<'EOF' > /usr/local/bin/zig-ar
+#!/bin/sh
+exec zig ar "$@"
+EOF
+
+RUN chmod +x /usr/local/bin/zig-cc-x86_64-musl /usr/local/bin/zig-cc-aarch64-musl /usr/local/bin/zig-ar
+
+ENV ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache \
+    ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-cache
+
+WORKDIR /work

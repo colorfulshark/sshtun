@@ -1,0 +1,24 @@
+[package]
+name = "sshtun-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Cross-platform Length-Prefixed JSON-RPC 2.0 IPC protocol, UDS/Named Pipe transport, and JSON Schema exporter for SSHTun."
+
+[dependencies]
+sshtun-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

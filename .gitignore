@@ -1,0 +1,12 @@
+/target
+/dist
+**/*.rs.bk
+*.pdb
+.DS_Store
+.env
+tests/docker/.generated/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc

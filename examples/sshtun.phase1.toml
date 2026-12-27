@@ -1,0 +1,100 @@
+# SSHTun Phase 1 Declarative Configuration Example
+version = 1
+
+[[hosts]]
+id = "prod-jump"
+name = "Production Bastion"
+hostname = "203.0.113.10"
+port = 22
+username = "ops"
+host_key_policy = "accept-new"
+connect_timeout_secs = 15
+tags = ["prod", "bastion"]
+
+[hosts.auth]
+type = "private_key"
+key_path = "~/.ssh/id_ed25519"
+
+[hosts.keepalive]
+interval_secs = 15
+max_missed = 3
+
+[[hosts]]
+id = "prod-internal"
+name = "Internal App Host (via ProxyJump)"
+hostname = "10.0.1.50"
+port = 22
+username = "deploy"
+proxy_jump = "prod-jump"
+host_key_policy = "strict"
+connect_timeout_secs = 15
+tags = ["prod", "internal"]
+
+[hosts.auth]
+type = "agent"
+
+[hosts.keepalive]
+interval_secs = 15
+max_missed = 3
+
+# Mode 1: L-R (Local Port Forwarding)
+[[tunnels]]
+id = "db-prod"
+name = "Production PostgreSQL"
+host_id = "prod-internal"
+mode = "l-r"
+local_bind = "127.0.0.1"
+local_port = 15432
+remote_host = "10.0.1.20"
+remote_port = 5432
+auto_start = true
+group = "databases"
+
+[tunnels.reconnect]
+enabled = true
+initial_delay_ms = 1000
+max_delay_ms = 30000
+backoff_factor = 2.0
+jitter_ratio = 0.2
+
+# Mode 2: R-L (Remote Port Forwarding)
+[[tunnels]]
+id = "webhook-dev"
+name = "Local Webhook Callback"
+host_id = "prod-jump"
+mode = "r-l"
+remote_bind = "127.0.0.1"
+remote_port = 18080
+local_host = "127.0.0.1"
+local_port = 8080
+auto_start = false
+group = "dev"
+
+# Mode 3: -D (Local Dynamic SOCKS5 Proxy)
+[[tunnels]]
+id = "corp-socks"
+name = "Corporate Intranet SOCKS5"
+host_id = "prod-internal"
+mode = "d"
+local_bind = "127.0.0.1"
+local_port = 1080
+auto_start = true
+group = "proxies"
+
+[tunnels.auth]
+username = "sshtun"
+password = "change-me-in-production"
+
+# Mode 4: -R (Remote Dynamic Reverse SOCKS5 Proxy with CIDR Allowlist ACL)
+[[tunnels]]
+id = "lab-reverse-socks"
+name = "Lab Intranet Reverse SOCKS5"
+host_id = "prod-jump"
+mode = "r-socks"
+remote_bind = "127.0.0.1"
+remote_port = 10808
+allow_cidrs = ["192.168.50.0/24", "fd00:50::/64"]
+allow_all = false
+auto_start = false
+group = "proxies"
+notes = "Enforces local-side CIDR ACL so remote peers can only access the designated lab subnet."

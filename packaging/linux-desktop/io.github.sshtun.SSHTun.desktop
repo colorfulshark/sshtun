@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SSHTun
+GenericName=SSH Tunnel Manager
+Comment=Manage SSH L-R, R-L, -D, and -R reverse SOCKS5 tunnels natively
+Exec=/usr/bin/sshtun-desktop
+Icon=io.github.sshtun.SSHTun
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;tunnel;socks5;proxy;port-forward;
+StartupNotify=true
+StartupWMClass=io.github.sshtun.SSHTun

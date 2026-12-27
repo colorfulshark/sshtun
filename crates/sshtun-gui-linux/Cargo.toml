@@ -1,0 +1,25 @@
+[package]
+name = "sshtun-gui-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Native Linux GTK4 + libadwaita + StatusNotifierItem desktop client for SSHTun."
+
+[[bin]]
+name = "sshtun-desktop"
+path = "src/main.rs"
+
+[dependencies]
+sshtun-core = { workspace = true }
+sshtun-ipc = { workspace = true }
+gtk4 = { workspace = true }
+libadwaita = { workspace = true }
+ksni = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ipnet = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

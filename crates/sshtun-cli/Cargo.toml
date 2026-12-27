@@ -1,0 +1,33 @@
+[package]
+name = "sshtun-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Unified SSHTun CLI binary (daemon, non-interactive commands, inquire wizards, and optional ratatui TUI)."
+
+[[bin]]
+name = "sshtun"
+path = "src/main.rs"
+
+[features]
+default = ["tui"]
+tui = ["dep:sshtun-tui"]
+
+[dependencies]
+sshtun-core = { workspace = true }
+sshtun-ipc = { workspace = true }
+sshtun-daemon = { workspace = true }
+sshtun-tui = { workspace = true, optional = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+inquire = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ipnet = { workspace = true }
+dirs = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

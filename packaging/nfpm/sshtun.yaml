@@ -1,0 +1,41 @@
+name: "sshtun"
+arch: "${SSHTUN_ARCH}"
+platform: "linux"
+version: "${SSHTUN_VERSION}"
+section: "net"
+priority: "optional"
+maintainer: "SSHTun Contributors <ops@sshtun.dev>"
+description: |
+  Cross-platform SSH Tunnel Manager (Daemon, CLI, Wizard & TUI).
+  Supports L-R, R-L, -D (SOCKS5), and -R (Reverse SOCKS5 with CIDR ACL)
+  over multiplexed pure-Rust SSH transports with ProxyJump and auto-reconnect.
+vendor: "SSHTun"
+homepage: "https://github.com/sshtun/sshtun"
+license: "Apache-2.0 OR MIT"
+
+contents:
+  - src: "${SSHTUN_BIN}"
+    dst: "/usr/bin/sshtun"
+    file_info:
+      mode: 0755
+
+  - src: "packaging/systemd/sshtun.service"
+    dst: "/usr/lib/systemd/system/sshtun.service"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/sshtun@.service"
+    dst: "/usr/lib/systemd/system/sshtun@.service"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/config.toml"
+    dst: "/etc/sshtun/config.toml"
+    type: "config|noreplace"
+    file_info:
+      mode: 0640
+
+scripts:
+  postinstall: "packaging/nfpm/scripts/postinstall.sh"
+  preremove: "packaging/nfpm/scripts/preremove.sh"
+  postremove: "packaging/nfpm/scripts/postremove.sh"

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sshtun.SSHTun</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0 OR MIT</project_license>
+  <name>SSHTun</name>
+  <summary>Native SSH tunnel manager for L-R, R-L, -D, and -R reverse SOCKS5</summary>
+  <description>
+    <p>
+      SSHTun is a native GTK 4 and libadwaita desktop interface for the SSHTun Rust daemon.
+      It supports local forwarding (L-R), remote forwarding (R-L), local dynamic SOCKS5 (-D),
+      and remote reverse SOCKS5 (-R) with local CIDR allowlists, ProxyJump chaining,
+      multiplexed SSH transports, and live traffic monitoring.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.sshtun.SSHTun.desktop</launchable>
+  <url type="homepage">https://github.com/sshtun/sshtun</url>
+  <developer id="io.github.sshtun">
+    <name>SSHTun Contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-27">
+      <description>
+        <p>Initial Linux native GTK4 + libadwaita + StatusNotifierItem release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

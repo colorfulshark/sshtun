@@ -1,0 +1,41 @@
+id: io.github.sshtun.SSHTun
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: sshtun-desktop
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # StatusNotifierItem / AppIndicator tray support on KDE & GNOME
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # Access user ~/.ssh (config, keys, known_hosts) and local IPC socket
+  - --filesystem=~/.ssh:rw
+  - --filesystem=xdg-run/sshtun.sock:rw
+  - --filesystem=/run/sshtun:ro
+  - --env=SSH_AUTH_SOCK=/run/flatpak/ssh-auth
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/sshtun/cargo
+
+modules:
+  - name: sshtun
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline -p sshtun-cli -p sshtun-gui-linux
+      - install -Dm755 target/release/sshtun /app/bin/sshtun
+      - install -Dm755 target/release/sshtun-desktop /app/bin/sshtun-desktop
+      - install -Dm644 packaging/linux-desktop/io.github.sshtun.SSHTun.desktop /app/share/applications/io.github.sshtun.SSHTun.desktop
+      - install -Dm644 packaging/linux-desktop/io.github.sshtun.SSHTun.svg /app/share/icons/hicolor/scalable/apps/io.github.sshtun.SSHTun.svg
+      - install -Dm644 packaging/linux-desktop/io.github.sshtun.SSHTun.metainfo.xml /app/share/metainfo/io.github.sshtun.SSHTun.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

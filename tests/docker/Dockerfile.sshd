@@ -1,0 +1,29 @@
+FROM alpine:latest
+
+RUN apk add --no-cache openssh python3 \
+    && adduser -D -s /bin/sh testuser \
+    && echo "testuser:testpass" | chpasswd \
+    && mkdir -p /var/run/sshd
+
+RUN cat <<'EOF' > /etc/ssh/sshd_config
+Port 22
+ListenAddress 0.0.0.0
+Protocol 2
+PermitRootLogin no
+PasswordAuthentication yes
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+AllowTcpForwarding yes
+GatewayPorts yes
+PermitOpen any
+ClientAliveInterval 5
+ClientAliveCountMax 2
+Subsystem sftp /usr/lib/ssh/sftp-server
+EOF
+
+COPY probe_client.py /usr/local/bin/probe_client.py
+COPY sshd_entrypoint.sh /usr/local/bin/sshd_entrypoint.sh
+RUN chmod +x /usr/local/bin/probe_client.py /usr/local/bin/sshd_entrypoint.sh
+
+EXPOSE 22
+ENTRYPOINT ["/usr/local/bin/sshd_entrypoint.sh"]

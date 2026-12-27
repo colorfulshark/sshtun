@@ -1,0 +1,9 @@
+FROM alpine:latest
+
+RUN apk add --no-cache python3
+
+COPY echo_server.py /usr/local/bin/echo_server.py
+RUN chmod +x /usr/local/bin/echo_server.py
+
+EXPOSE 9000
+ENTRYPOINT ["python3", "/usr/local/bin/echo_server.py"]

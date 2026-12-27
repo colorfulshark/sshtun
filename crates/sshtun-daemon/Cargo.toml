@@ -1,0 +1,26 @@
+[package]
+name = "sshtun-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Background SSH tunnel daemon with local IPC, SQLite+TOML persistence, TOFU challenge broker, and systemd sd-notify integration."
+
+[dependencies]
+sshtun-core = { workspace = true }
+sshtun-ipc = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+shellexpand = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sd-notify = { workspace = true }
+nix = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
