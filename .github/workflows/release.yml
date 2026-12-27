@@ -347,8 +347,13 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 5.*
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
             choco install nasm -y --no-progress
+          }
+          $nasmDir = Get-ChildItem "$env:LOCALAPPDATA\bin\NASM", "C:\Program Files\NASM", "C:\Program Files (x86)\NASM" -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty DirectoryName
+          if ($nasmDir) {
+            $nasmDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
       - name: Build, Authenticode-sign & package Windows MSI (+ optional MSIX & CLI zip)
         shell: pwsh
@@ -372,7 +377,7 @@ jobs:
         env:
           SSHTUN_DAEMON_PATH: ${{ github.workspace }}\dist\stage-windows-${{ matrix.arch }}\sshtun.exe
         run: |
-          cargo test --locked --workspace --exclude sshtun-gui-linux
+          cargo test --locked --workspace --exclude sshtun-gui-linux --target ${{ matrix.rust_target }}
           dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release
           pwsh -File scripts/verify_phase5_lifecycle_windows.ps1 `
             -Arch "${{ matrix.arch }}" `

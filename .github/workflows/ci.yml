@@ -143,19 +143,45 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 5.*
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
             choco install nasm -y --no-progress
+          }
+          $nasmDir = Get-ChildItem "$env:LOCALAPPDATA\bin\NASM", "C:\Program Files\NASM", "C:\Program Files (x86)\NASM" -Filter nasm.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty DirectoryName
+          if ($nasmDir) {
+            $nasmDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
       - name: Build Windows NativeAOT app & WiX v5 MSI
         shell: pwsh
         run: pwsh -File scripts/build_phase4_windows.ps1 -Arch ${{ matrix.arch }} -Version 0.1.0
-      - name: Run Windows verification suite (Rust + xUnit + MSI check)
+      - name: Run Rust workspace tests (Windows ${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $out = cargo test --locked --workspace --exclude sshtun-gui-linux --target ${{ matrix.rust_target }} 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $summary = ($out | Select-String -Pattern "FAILED|panicked|error(\[|:)" | Select-Object -First 10) -join " | "
+            if ($summary) { Write-Host "::error::$summary" }
+            exit $LASTEXITCODE
+          }
+      - name: Run C# SSHTun.Tests (xUnit + live Named Pipe E2E)
         shell: pwsh
         env:
           SSHTUN_DAEMON_PATH: ${{ github.workspace }}\dist\stage-windows-${{ matrix.arch }}\sshtun.exe
         run: |
-          cargo test --locked --workspace --exclude sshtun-gui-linux
-          dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release
-          if (-not (Test-Path "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi")) {
-            throw "Expected MSI artifact not found"
+          $out = dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release --verbosity normal 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $summary = ($out | Select-String -Pattern "Failed|Error Message|Exception|error " | Select-Object -First 10) -join " | "
+            if ($summary) { Write-Host "::error::$summary" }
+            exit $LASTEXITCODE
           }
+      - name: Verify WiX v5 MSI artifact
+        shell: pwsh
+        run: |
+          $msi = "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi"
+          if (-not (Test-Path $msi)) {
+            Write-Host "::error::Expected MSI artifact not found at $msi"
+            exit 1
+          }
+          Get-Item $msi | Format-List FullName, Length
