@@ -42,14 +42,21 @@ public sealed class DaemonProcessManager
             return alongside;
         }
 
-        // Walk up from app output dir to locate workspace target/{release,debug}/sshtun.exe in dev runs.
+        // Walk up from app output dir to locate workspace target/{target-triple,release,debug}/sshtun.exe in dev runs.
         var dir = new DirectoryInfo(appDir);
         for (int i = 0; i < 8 && dir is not null; i++)
         {
-            var rel = Path.Combine(dir.FullName, "target", "release", "sshtun.exe");
-            if (File.Exists(rel)) return rel;
-            var dbg = Path.Combine(dir.FullName, "target", "debug", "sshtun.exe");
-            if (File.Exists(dbg)) return dbg;
+            foreach (var relPath in new[]
+            {
+                Path.Combine("target", "release", "sshtun.exe"),
+                Path.Combine("target", "x86_64-pc-windows-msvc", "release", "sshtun.exe"),
+                Path.Combine("target", "aarch64-pc-windows-msvc", "release", "sshtun.exe"),
+                Path.Combine("target", "debug", "sshtun.exe"),
+            })
+            {
+                var candidate = Path.Combine(dir.FullName, relPath);
+                if (File.Exists(candidate)) return candidate;
+            }
             dir = dir.Parent;
         }
 

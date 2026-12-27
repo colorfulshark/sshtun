@@ -342,11 +342,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
-      - name: Install WiX Toolset v4 & NASM
+          dotnet-version: '9.0.x'
+      - name: Install WiX Toolset v5 & NASM
         shell: pwsh
         run: |
-          dotnet tool install --global wix --version 4.*
+          dotnet tool install --global wix --version 5.*
           if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
             choco install nasm -y --no-progress
           }
@@ -369,6 +369,8 @@ jobs:
           pwsh -File scripts/build_phase4_windows.ps1 @argsList
       - name: Run Rust + C# tests & MSI install/upgrade/uninstall lifecycle regression
         shell: pwsh
+        env:
+          SSHTUN_DAEMON_PATH: ${{ github.workspace }}\dist\stage-windows-${{ matrix.arch }}\sshtun.exe
         run: |
           cargo test --locked --workspace --exclude sshtun-gui-linux
           dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release
