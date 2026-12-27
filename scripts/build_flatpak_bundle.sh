@@ -40,10 +40,18 @@ tar -C "${ROOT_DIR}" \
     --exclude='./apps' \
     -cf - . | tar -C "${WORK_SRC}" -xf -
 
-mkdir -p "${WORK_SRC}/.cargo"
+mkdir -p "${WORK_SRC}/.cargo" "${WORK_SRC}/cargo"
 (
     cd "${WORK_SRC}"
-    cargo vendor --locked vendor > .cargo/config.toml
+    cargo vendor --locked --quiet vendor >/dev/null
+    cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "/run/build/sshtun/vendor"
+EOF
+    cp .cargo/config.toml cargo/config.toml
 )
 
 echo "==> [2/4] Preparing Flatpak manifest for arch=${FLATPAK_ARCH}..."
@@ -51,10 +59,10 @@ MANIFEST_STAGE="${WORK_SRC}/packaging/flatpak/io.github.sshtun.SSHTun.yml"
 REPO_DIR="${STAGE_DIR}/ostree-repo"
 BUILD_DIR="${STAGE_DIR}/build-dir"
 
-echo "==> [3/4] Running flatpak-builder (org.gnome.Sdk 47 + rust-stable)..."
+echo "==> [3/4] Running flatpak-builder (org.gnome.Sdk 51 + rust-stable)..."
 flatpak-builder \
     --force-clean \
-    --sandbox \
+    --disable-rofiles-fuse \
     --user \
     --install-deps-from=flathub \
     --arch="${FLATPAK_ARCH}" \

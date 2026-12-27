@@ -135,8 +135,16 @@ if [[ "${SIGN_IDENTITY}" != "-" ]]; then
 fi
 
 chmod +x "${REPO_ROOT}/packaging/macos/pkg-scripts/postinstall"
+PKG_ROOT="${DMG_STAGE}/pkg-root"
+PKG_COMP_PLIST="${DMG_STAGE}/components.plist"
+mkdir -p "${PKG_ROOT}"
+cp -R "${APP_BUNDLE}" "${PKG_ROOT}/SSHTun.app"
+pkgbuild --analyze --root "${PKG_ROOT}" "${PKG_COMP_PLIST}" >/dev/null
+/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "${PKG_COMP_PLIST}"
+
 PKG_ARGS=(
-    --component "${APP_BUNDLE}"
+    --root "${PKG_ROOT}"
+    --component-plist "${PKG_COMP_PLIST}"
     --install-location /Applications
     --scripts "${REPO_ROOT}/packaging/macos/pkg-scripts"
     --identifier io.github.sshtun.SSHTun

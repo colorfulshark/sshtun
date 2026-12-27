@@ -206,8 +206,13 @@ jobs:
           SSHTUN_FLATPAK_ARCH: ${{ matrix.rpm_arch }}
           SSHTUN_DIST_DIR: ${{ github.workspace }}/release-linux-desktop-${{ matrix.arch }}
         run: |
+          set -o pipefail
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          bash scripts/build_flatpak_bundle.sh
+          if ! bash scripts/build_flatpak_bundle.sh 2>&1 | tee /tmp/flatpak-build.log; then
+            SUMMARY="$(tail -n 25 /tmp/flatpak-build.log | tr '\n' ' ' | sed 's/  */ /g')"
+            echo "::error::Flatpak build failed (${{ matrix.arch }}): ${SUMMARY}"
+            exit 1
+          fi
       - name: Run desktop package lifecycle regression (install, upgrade, X11 smoke, uninstall)
         env:
           SSHTUN_VERSION: ${{ needs.preflight.outputs.version }}
@@ -300,8 +305,12 @@ jobs:
           SSHTUN_VERSION: ${{ needs.preflight.outputs.version }}
           SSHTUN_UPGRADE_VERSION: ${{ needs.preflight.outputs.next_version }}
         run: |
-          bash scripts/verify_phase4_macos.sh "${SSHTUN_VERSION}"
-          bash scripts/verify_phase5_lifecycle_macos.sh "${SSHTUN_VERSION}" "${SSHTUN_UPGRADE_VERSION}"
+          set -o pipefail
+          if ! (bash scripts/verify_phase4_macos.sh "${SSHTUN_VERSION}" && bash scripts/verify_phase5_lifecycle_macos.sh "${SSHTUN_VERSION}" "${SSHTUN_UPGRADE_VERSION}") 2>&1 | tee /tmp/macos-release-verify.log; then
+            SUMMARY="$(tail -n 25 /tmp/macos-release-verify.log | tr '\n' ' ' | sed 's/  */ /g')"
+            echo "::error::macOS release verification failed: ${SUMMARY}"
+            exit 1
+          fi
 
       - name: Cleanup temporary signing keychain & Apple API key
         if: always()
@@ -371,18 +380,42 @@ jobs:
           if ("${{ needs.preflight.outputs.build_msix }}" -eq "true") {
             $argsList += "-BuildMsix"
           }
-          pwsh -File scripts/build_phase4_windows.ps1 @argsList
+          $out = pwsh -File scripts/build_phase4_windows.ps1 @argsList 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($out | Select-Object -Last 20) -join " | "
+            Write-Host "::error::Windows build (${{ matrix.arch }}) failed: $tail"
+            exit $LASTEXITCODE
+          }
       - name: Run Rust + C# tests & MSI install/upgrade/uninstall lifecycle regression
         shell: pwsh
         env:
           SSHTUN_DAEMON_PATH: ${{ github.workspace }}\dist\stage-windows-${{ matrix.arch }}\sshtun.exe
         run: |
-          cargo test --locked --workspace --exclude sshtun-gui-linux --target ${{ matrix.rust_target }}
-          dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release
-          pwsh -File scripts/verify_phase5_lifecycle_windows.ps1 `
+          $out = cargo test --locked --workspace --exclude sshtun-gui-linux --target ${{ matrix.rust_target }} 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($out | Select-String -Pattern "FAILED|panicked|error(\[|:)" | Select-Object -First 10) -join " | "
+            Write-Host "::error::Windows Rust test (${{ matrix.arch }}) failed: $tail"
+            exit $LASTEXITCODE
+          }
+          $out = dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($out | Select-Object -Last 20) -join " | "
+            Write-Host "::error::Windows C# test (${{ matrix.arch }}) failed: $tail"
+            exit $LASTEXITCODE
+          }
+          $out = pwsh -File scripts/verify_phase5_lifecycle_windows.ps1 `
             -Arch "${{ matrix.arch }}" `
             -Version "${{ needs.preflight.outputs.version }}" `
-            -UpgradeVersion "${{ needs.preflight.outputs.next_version }}"
+            -UpgradeVersion "${{ needs.preflight.outputs.next_version }}" 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($out | Select-Object -Last 20) -join " | "
+            Write-Host "::error::Windows MSI lifecycle (${{ matrix.arch }}) failed: $tail"
+            exit $LASTEXITCODE
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: artifacts-windows-${{ matrix.arch }}

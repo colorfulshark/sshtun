@@ -158,7 +158,7 @@ try {
         if (Test-Path $MsixStage) { Remove-Item -Recurse -Force $MsixStage }
         Copy-Item -Recurse -Force $PublishDir $MsixStage
         New-Item -ItemType Directory -Force -Path (Join-Path $MsixStage "Assets") | Out-Null
-        Copy-Item -Force $IconPath (Join-Path $MsixStage "Assets\sshtun.ico")
+        Copy-Item -Force (Join-Path $RepoRoot "apps\windows\SSHTun.App\Assets\*") (Join-Path $MsixStage "Assets\")
 
         $ManifestSrc = Get-Content (Join-Path $RepoRoot "packaging\windows\Package.appxmanifest") -Raw
         $MsixVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { $Version }

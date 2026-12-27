@@ -44,14 +44,20 @@ if [[ -f "${USER_CFG_FILE}" ]]; then
 fi
 
 echo "==> [1/4] Preparing synthetic upgrade package (${UPGRADE_VERSION}) in temp dir..."
-APP_V2="${TMP_DIR}/SSHTun.app"
+PKG_V2_ROOT="${TMP_DIR}/pkg-v2-root"
+APP_V2="${PKG_V2_ROOT}/SSHTun.app"
+PKG_V2_PLIST="${TMP_DIR}/components-v2.plist"
 PKG_V2="${TMP_DIR}/sshtun-${UPGRADE_VERSION}-macos-universal2.pkg"
+mkdir -p "${PKG_V2_ROOT}"
 cp -R "${APP_BUNDLE_SRC}" "${APP_V2}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${UPGRADE_VERSION}" "${APP_V2}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${UPGRADE_VERSION}" "${APP_V2}/Contents/Info.plist"
 codesign --force --sign - --entitlements "${REPO_ROOT}/packaging/macos/SSHTun.entitlements" "${APP_V2}" >/dev/null
+pkgbuild --analyze --root "${PKG_V2_ROOT}" "${PKG_V2_PLIST}" >/dev/null
+/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "${PKG_V2_PLIST}"
 pkgbuild \
-    --component "${APP_V2}" \
+    --root "${PKG_V2_ROOT}" \
+    --component-plist "${PKG_V2_PLIST}" \
     --install-location /Applications \
     --scripts "${REPO_ROOT}/packaging/macos/pkg-scripts" \
     --identifier io.github.sshtun.SSHTun \
