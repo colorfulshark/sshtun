@@ -131,6 +131,17 @@ def check_packaging_manifests() -> None:
     for token in ("signtool.exe", "Get-AuthenticodeSignature", "WINDOWS_SIGN_PFX_BASE64", "makeappx.exe"):
         assert token in win_build, f"build_phase4_windows.ps1 missing '{token}'"
 
+    # Guard against PowerShell "$var:" parse errors in double-quoted strings (only valid scopes allowed)
+    import re
+    valid_ps_scopes = {"env", "script", "global", "local", "private", "using"}
+    for ps_file in sorted((REPO / "scripts").glob("*.ps1")):
+        for lineno, line in enumerate(ps_file.read_text(encoding="utf-8").splitlines(), 1):
+            for m in re.finditer(r"\$([A-Za-z_][A-Za-z0-9_]*):", line):
+                if m.group(1).lower() not in valid_ps_scopes:
+                    raise AssertionError(
+                        f"Invalid PowerShell variable-colon syntax '${m.group(1)}:' in {ps_file.name}:{lineno} (use '${{{m.group(1)}}}:')"
+                    )
+
     print("[OK] All packaging manifests (nFPM, Flatpak, WiX, MSIX, macOS plist/entitlements, systemd, signing hooks) validated")
 
 

@@ -80,7 +80,7 @@ function Invoke-AuthenticodeSign {
     if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $FilePath with exit code $LASTEXITCODE" }
     $sig = Get-AuthenticodeSignature -FilePath $FilePath
     if ($sig.Status -eq "NotSigned" -or $sig.Status -eq "HashMismatch") {
-        throw "Authenticode signature verification failed on $FilePath: $($sig.Status)"
+        throw "Authenticode signature verification failed on ${FilePath}: $($sig.Status)"
     }
 }
 
