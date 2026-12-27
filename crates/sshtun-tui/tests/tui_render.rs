@@ -6,7 +6,7 @@ use sshtun_core::{
     ReconnectConfig, TunnelConfig, TunnelMetricsSnapshot, TunnelMode, TunnelState, TunnelStatus,
 };
 use sshtun_ipc::LogEntry;
-use sshtun_tui::state::{ActiveModal, AppState, TunnelFormState};
+use sshtun_tui::state::{ActiveModal, AppState, HostFormState, TunnelFormState};
 use sshtun_tui::ui;
 
 fn sample_app(no_color: bool, ascii_only: bool) -> AppState {
@@ -103,6 +103,22 @@ fn tui_renders_wide_narrow_logs_and_all_modals_cleanly() {
     term.draw(|f| ui::render(f, &app)).unwrap();
     assert!(buffer_text(&term).contains("Keyboard Shortcuts"));
 
+    app.modal = ActiveModal::AddChoice { selected: 0 };
+    term.draw(|f| ui::render(f, &app)).unwrap();
+    let choice_view = buffer_text(&term);
+    assert!(choice_view.contains("Add SSH Host"));
+    assert!(choice_view.contains("Add Tunnel"));
+
+    let mut host_form = HostFormState::new_empty(&app.hosts);
+    host_form.auth_idx = 2;
+    host_form.password = "supersecret".into();
+    app.modal = ActiveModal::HostForm(host_form);
+    term.draw(|f| ui::render(f, &app)).unwrap();
+    let host_view = buffer_text(&term);
+    assert!(host_view.contains("Add SSH Host"));
+    assert!(host_view.contains("***********"));
+    assert!(!host_view.contains("supersecret"));
+
     app.modal = ActiveModal::TunnelForm(TunnelFormState::new_empty());
     term.draw(|f| ui::render(f, &app)).unwrap();
     assert!(buffer_text(&term).contains("Add Tunnel"));
@@ -141,4 +157,40 @@ fn tui_form_builds_all_four_tunnel_modes() {
         let cfg = form.build_config(&app.hosts).unwrap();
         assert_eq!(cfg.mode.short_label(), expected_label);
     }
+}
+
+#[test]
+fn tui_host_form_builds_all_auth_methods_and_prevents_cycles() {
+    let app = sample_app(false, false);
+
+    // PrivateKey with passphrase
+    let mut f_key = HostFormState::new_empty(&app.hosts);
+    f_key.id = "box-key".into();
+    f_key.hostname = "10.0.0.1".into();
+    f_key.auth_idx = 0;
+    f_key.key_path = "~/.ssh/id_ed25519".into();
+    f_key.passphrase = "pp".into();
+    f_key.jump_idx = 1; // prod-jump
+    let h_key = f_key.build_config(&app.hosts).unwrap();
+    assert_eq!(h_key.proxy_jump.as_deref(), Some("prod-jump"));
+    assert!(matches!(h_key.auth, AuthMethod::PrivateKey { passphrase: Some(_), .. }));
+
+    // SSH Agent
+    let mut f_agent = HostFormState::new_empty(&app.hosts);
+    f_agent.id = "box-agent".into();
+    f_agent.hostname = "10.0.0.2".into();
+    f_agent.auth_idx = 1;
+    let h_agent = f_agent.build_config(&app.hosts).unwrap();
+    assert!(matches!(h_agent.auth, AuthMethod::Agent { .. }));
+
+    // Password + strict policy
+    let mut f_pwd = HostFormState::new_empty(&app.hosts);
+    f_pwd.id = "box-pwd".into();
+    f_pwd.hostname = "10.0.0.3".into();
+    f_pwd.auth_idx = 2;
+    f_pwd.password = "s3cr3t".into();
+    f_pwd.policy_idx = 2;
+    let h_pwd = f_pwd.build_config(&app.hosts).unwrap();
+    assert!(matches!(h_pwd.auth, AuthMethod::Password { .. }));
+    assert_eq!(h_pwd.host_key_policy, HostKeyPolicy::Strict);
 }

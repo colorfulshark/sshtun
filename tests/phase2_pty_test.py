@@ -16,6 +16,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import signal
 import struct
@@ -28,6 +29,42 @@ import time
 
 def set_winsize(fd: int, rows: int, cols: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def normalize_tui_text(text: str) -> str:
+    """Replace ANSI cursor-move/SGR escapes with spaces and collapse whitespace.
+    Ratatui's buffer diff skips unchanged space cells by emitting CSI H moves."""
+    cleaned = ANSI_RE.sub(" ", text)
+    return " ".join(cleaned.split())
+
+
+def read_until_tui(master_fd: int, needle: str, timeout: float = 10.0) -> str:
+    buf = bytearray()
+    replied_dsr = False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([master_fd], [], [], 0.1)
+        if master_fd in r:
+            try:
+                chunk = os.read(master_fd, 4096)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if not replied_dsr and b"\x1b[6n" in buf:
+                    os.write(master_fd, b"\x1b[1;1R")
+                    replied_dsr = True
+                text = buf.decode("utf-8", errors="replace")
+                if needle in normalize_tui_text(text):
+                    return text
+            except OSError:
+                break
+    norm = normalize_tui_text(buf.decode("utf-8", errors="replace"))
+    raise TimeoutError(
+        f"Timed out waiting for TUI text {needle!r}; normalized tail={norm[-400:]!r}"
+    )
 
 
 def read_until(master_fd: int, needle: str, timeout: float = 10.0) -> str:
@@ -143,6 +180,33 @@ def test_tui_sigterm_terminal_recovery(bin_path: str, sock: str) -> None:
         during_lflag = termios.tcgetattr(slave_fd)[3]
         assert not (during_lflag & termios.ICANON), "TUI did not enter raw mode"
 
+        # Press 'a' -> verify AddChoice modal opens with Host & Tunnel choices
+        os.write(master_fd, b"a")
+        add_choice_out = read_until_tui(master_fd, "What would you like to add?", timeout=5.0)
+        output += add_choice_out
+        norm_choice = normalize_tui_text(add_choice_out)
+        assert "Add SSH Host" in norm_choice and "Add Tunnel" in norm_choice, (
+            f"AddChoice options missing: {norm_choice[-300:]}"
+        )
+
+        # Press 'h' -> open Add SSH Host modal, fill ID + Hostname, save via Ctrl+S
+        os.write(master_fd, b"h")
+        output += read_until_tui(master_fd, "Hostname / IP", timeout=5.0)
+        time.sleep(0.05)
+        os.write(master_fd, b"tui-host")
+        os.write(master_fd, b"\t")  # move to Hostname
+        os.write(master_fd, b"198.51.100.22")
+        os.write(master_fd, b"\x13")  # Ctrl+S to save
+        output += read_until_tui(master_fd, "Saved host 'tui-host'", timeout=5.0)
+
+        # Press 'a' then 't' -> verify Tunnel modal also opens cleanly, then Esc to close
+        os.write(master_fd, b"a")
+        output += read_until_tui(master_fd, "Add Tunnel", timeout=5.0)
+        os.write(master_fd, b"t")
+        output += read_until_tui(master_fd, "Tunnel ID", timeout=5.0)
+        os.write(master_fd, b"\x1b")  # Esc
+        time.sleep(0.1)
+
         # Send SIGTERM to simulate abnormal termination
         proc.send_signal(signal.SIGTERM)
         output += drain_all(master_fd, proc, timeout=10.0)
@@ -153,7 +217,7 @@ def test_tui_sigterm_terminal_recovery(bin_path: str, sock: str) -> None:
         assert after_lflag & termios.ECHO, "ECHO not restored after TUI SIGTERM!"
         assert "\x1b[?1049l" in output, "LeaveAlternateScreen sequence missing!"
         assert "\x1b[?25h" in output, "ShowCursor sequence missing!"
-        print("[PTY] TUI live rendering + SIGTERM raw-mode/cursor recovery PASSED")
+        print("[PTY] TUI AddChoice ('a' -> Host/Tunnel) + HostForm save + SIGTERM recovery PASSED")
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -297,8 +361,17 @@ def main() -> None:
             }, f"unexpected tunnels: {by_id}"
             print("[PTY] Verified all 4 wizard-created tunnel modes via `sshtun status --json`")
 
-            # 7. Verify TUI live monitoring & abnormal SIGTERM terminal recovery
+            # 7. Verify TUI AddChoice ('a' -> Host/Tunnel), HostForm save & abnormal SIGTERM terminal recovery
             test_tui_sigterm_terminal_recovery(bin_path, sock)
+
+            # 7b. Verify host added inside TUI was persisted in daemon
+            hl = subprocess.check_output(
+                [bin_path, "--socket", sock, "--json", "host", "list"],
+                stdin=subprocess.DEVNULL,
+            )
+            host_ids = {h["id"] for h in json.loads(hl)}
+            assert {"wiz-host", "tui-host"}.issubset(host_ids), f"missing tui-host: {host_ids}"
+            print("[PTY] Verified TUI-created host 'tui-host' persisted via `sshtun host list --json`")
 
             # 8. Confirm daemon remained alive after TUI exited
             ping = subprocess.check_output(

@@ -6,7 +6,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap};
 use sshtun_core::{LogLevel, TunnelState};
 
-use crate::state::{ActiveModal, AppState, FocusPane, TunnelFormState, format_bytes, format_endpoints};
+use crate::state::{
+    ActiveModal, AppState, FocusPane, HostFormState, TunnelFormState, format_bytes,
+    format_endpoints,
+};
 
 const ASCII_BORDER: border::Set = border::Set {
     top_left: "+",
@@ -77,9 +80,14 @@ pub fn render(frame: &mut Frame, app: &AppState) {
     match &app.modal {
         ActiveModal::None => {}
         ActiveModal::Help => render_help_modal(frame, area, app),
+        ActiveModal::AddChoice { selected } => render_add_choice_modal(frame, area, *selected, app),
         ActiveModal::ConfirmDelete { tunnel_id } => {
             render_delete_modal(frame, area, tunnel_id, app)
         }
+        ActiveModal::ConfirmDeleteHost { host_id } => {
+            render_delete_host_modal(frame, area, host_id, app)
+        }
+        ActiveModal::HostForm(form) => render_host_form_modal(frame, area, form, app),
         ActiveModal::TunnelForm(form) => render_form_modal(frame, area, form, app),
         ActiveModal::HostKeyChallenge(ch) => render_challenge_modal(frame, area, ch, app),
     }
@@ -351,17 +359,18 @@ fn centered_rect(percent_x: u16, height: u16, area: Rect) -> Rect {
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, app: &AppState) {
-    let popup = centered_rect(65, 16, area);
+    let popup = centered_rect(68, 17, area);
     frame.render_widget(Clear, popup);
     let text = vec![
         Line::from("SSHTun TUI Keyboard Shortcuts"),
         Line::from(""),
         Line::from("  j / k or Up / Down : Move selection"),
-        Line::from("  Tab                : Switch focus (Groups <-> Tunnels)"),
+        Line::from("  Tab                : Switch focus (Groups/Hosts <-> Tunnels)"),
         Line::from("  Space / Enter      : Start or stop selected tunnel"),
-        Line::from("  a / e / d          : Add / Edit / Delete tunnel"),
+        Line::from("  a                  : Add SSH Host or Tunnel (opens chooser)"),
+        Line::from("  e / d              : Edit / Delete selected Tunnel (or Host in sidebar)"),
         Line::from("  r                  : Restart / force reconnect tunnel"),
-        Line::from("  t                  : Test SSH connectivity of tunnel's host"),
+        Line::from("  t                  : Test SSH connectivity of selected Host"),
         Line::from("  /                  : Filter tunnels interactively"),
         Line::from("  L                  : Toggle bottom live log drawer"),
         Line::from("  q / Ctrl-C         : Quit TUI (daemon & tunnels stay running)"),
@@ -369,6 +378,141 @@ fn render_help_modal(frame: &mut Frame, area: Rect, app: &AppState) {
         Line::from("Press Esc or ? to close."),
     ];
     let p = Paragraph::new(text).block(make_block("Help", true, app));
+    frame.render_widget(p, popup);
+}
+
+fn render_add_choice_modal(frame: &mut Frame, area: Rect, selected: usize, app: &AppState) {
+    let popup = centered_rect(58, 11, area);
+    frame.render_widget(Clear, popup);
+
+    let options = [
+        (
+            "[1] Add SSH Host  (h)",
+            "Configure a new SSH server or ProxyJump bastion",
+        ),
+        (
+            "[2] Add Tunnel    (t)",
+            "Create a new L-R / R-L / -D / -R forwarding rule",
+        ),
+    ];
+
+    let mut lines = vec![Line::from("What would you like to add?"), Line::from("")];
+    for (idx, (title, desc)) in options.iter().enumerate() {
+        let active = idx == selected;
+        let prefix = if active { "> " } else { "  " };
+        let style = if active {
+            if app.no_color {
+                Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
+            }
+        } else {
+            Style::default()
+        };
+        lines.push(Line::styled(format!("{prefix}{title}"), style));
+        lines.push(Line::from(format!("    {desc}")));
+    }
+    lines.push(Line::from(""));
+    if app.hosts.is_empty() {
+        lines.push(Line::styled(
+            "Tip: No SSH hosts yet — add a host before creating tunnels.",
+            color_or_plain(Color::Yellow, app.no_color),
+        ));
+    } else {
+        lines.push(Line::from(
+            "Up/Down: Choose | Enter: Confirm | h/t: Quick pick | Esc: Cancel",
+        ));
+    }
+
+    let p = Paragraph::new(lines).block(make_block("Add Resource [a]", true, app));
+    frame.render_widget(p, popup);
+}
+
+fn render_delete_host_modal(frame: &mut Frame, area: Rect, host_id: &str, app: &AppState) {
+    let popup = centered_rect(58, 7, area);
+    frame.render_widget(Clear, popup);
+    let text = vec![
+        Line::from(format!("Delete SSH host '{host_id}'?")),
+        Line::from("Any tunnels using this host will also be stopped and removed."),
+        Line::from(""),
+        Line::from("Press [y] to confirm, or [n / Esc] to cancel."),
+    ];
+    let p = Paragraph::new(text).block(make_block("Confirm Delete Host", true, app));
+    frame.render_widget(p, popup);
+}
+
+fn render_host_form_modal(frame: &mut Frame, area: Rect, form: &HostFormState, app: &AppState) {
+    let popup = centered_rect(74, 17, area);
+    frame.render_widget(Clear, popup);
+
+    let masked_pass = "*".repeat(form.password.chars().count());
+    let masked_passphrase = "*".repeat(form.passphrase.chars().count());
+
+    let (cred_label, cred_val) = match form.auth_idx {
+        0 => ("Private Key Path", form.key_path.as_str()),
+        1 => ("SSH_AUTH_SOCK (opt)", form.agent_socket.as_str()),
+        _ => ("SSH Password", masked_pass.as_str()),
+    };
+    let (extra_label, extra_val) = if form.auth_idx == 0 {
+        ("Key Passphrase (opt)", masked_passphrase.as_str())
+    } else {
+        ("Key Passphrase (opt)", "(not applicable)")
+    };
+
+    let fields = [
+        ("Host ID", form.id.as_str()),
+        ("Hostname / IP", form.hostname.as_str()),
+        ("SSH Port", form.port.as_str()),
+        ("Username", form.username.as_str()),
+        ("Auth Method (<-/->)", form.auth_label()),
+        (cred_label, cred_val),
+        (extra_label, extra_val),
+        ("ProxyJump (<-/->)", form.jump_label()),
+        ("HostKeyPolicy (<-/->)", form.policy_label()),
+    ];
+
+    let mut lines: Vec<Line> = fields
+        .iter()
+        .enumerate()
+        .map(|(idx, (label, val))| {
+            let active = idx == form.field_idx;
+            let cursor = if active { "_" } else { "" };
+            let prefix = if active { "> " } else { "  " };
+            let style = if active {
+                if app.no_color {
+                    Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                } else {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                }
+            } else {
+                Style::default()
+            };
+            Line::styled(format!("{prefix}{label:<22}: {val}{cursor}"), style)
+        })
+        .collect();
+
+    lines.push(Line::from(""));
+    if let Some(err) = &form.error {
+        lines.push(Line::styled(
+            format!("Error: {err}"),
+            color_or_plain(Color::Red, app.no_color),
+        ));
+    } else {
+        lines.push(Line::from(
+            "Tab/Up/Down: Move | Left/Right: Cycle | Enter: Save | Esc: Cancel",
+        ));
+    }
+
+    let title = if form.is_edit {
+        "Edit SSH Host"
+    } else {
+        "Add SSH Host"
+    };
+    let p = Paragraph::new(lines).block(make_block(title, true, app));
     frame.render_widget(p, popup);
 }
 

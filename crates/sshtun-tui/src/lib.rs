@@ -10,7 +10,9 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use sshtun_core::{HostKeyDecision, TunnelState};
 use sshtun_ipc::{IpcClient, SubscribeEventsParams};
 
-use crate::state::{ActiveModal, AppState, FocusPane, TunnelFormState};
+use crate::state::{
+    ActiveModal, AppState, FocusPane, HostFormState, SidebarFilter, TunnelFormState,
+};
 use crate::terminal::{TerminalGuard, install_panic_hook, is_ascii_only, is_no_color};
 
 /// Launch the interactive full-screen TUI connected to `endpoint`.
@@ -124,6 +126,32 @@ async fn handle_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) {
             }
             return;
         }
+        ActiveModal::AddChoice { selected } => {
+            let sel = *selected;
+            match key.code {
+                KeyCode::Esc => app.modal = ActiveModal::None,
+                KeyCode::Up | KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('k') | KeyCode::Tab => {
+                    app.modal = ActiveModal::AddChoice {
+                        selected: if sel == 0 { 1 } else { 0 },
+                    };
+                }
+                KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('1') => {
+                    app.modal = ActiveModal::HostForm(HostFormState::new_empty(&app.hosts));
+                }
+                KeyCode::Char('t') | KeyCode::Char('T') | KeyCode::Char('2') => {
+                    app.modal = ActiveModal::TunnelForm(TunnelFormState::new_empty());
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    if sel == 0 {
+                        app.modal = ActiveModal::HostForm(HostFormState::new_empty(&app.hosts));
+                    } else {
+                        app.modal = ActiveModal::TunnelForm(TunnelFormState::new_empty());
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         ActiveModal::ConfirmDelete { tunnel_id } => {
             let tid = tunnel_id.clone();
             match key.code {
@@ -142,6 +170,30 @@ async fn handle_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) {
                 }
                 _ => {}
             }
+            return;
+        }
+        ActiveModal::ConfirmDeleteHost { host_id } => {
+            let hid = host_id.clone();
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    match client.host_delete(&hid).await {
+                        Ok(_) => {
+                            app.status_banner = Some(format!("Deleted host '{hid}'"));
+                            let _ = refresh_state(client, app).await;
+                        }
+                        Err(e) => app.status_banner = Some(format!("Delete host failed: {e}")),
+                    }
+                    app.modal = ActiveModal::None;
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    app.modal = ActiveModal::None;
+                }
+                _ => {}
+            }
+            return;
+        }
+        ActiveModal::HostForm(_) => {
+            handle_host_form_key(client, app, key).await;
             return;
         }
         ActiveModal::HostKeyChallenge(ch) => {
@@ -270,8 +322,15 @@ async fn handle_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Char('t') => {
-            if let Some(t) = app.selected_tunnel() {
-                let hid = t.config.host_id.clone();
+            let target_host_id = if app.focus == FocusPane::Sidebar {
+                match app.sidebar_items.get(app.sidebar_idx) {
+                    Some(SidebarFilter::Host(hid)) => Some(hid.clone()),
+                    _ => app.selected_tunnel().map(|t| t.config.host_id.clone()),
+                }
+            } else {
+                app.selected_tunnel().map(|t| t.config.host_id.clone())
+            };
+            if let Some(hid) = target_host_id {
                 app.status_banner = Some(format!("Testing SSH connectivity for host '{hid}'..."));
                 match client.host_test(&hid).await {
                     Ok(res) => {
@@ -287,16 +346,31 @@ async fn handle_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Char('a') => {
-            app.modal = ActiveModal::TunnelForm(TunnelFormState::new_empty());
+            let default_selected = if app.hosts.is_empty() { 0 } else { 1 };
+            app.modal = ActiveModal::AddChoice {
+                selected: default_selected,
+            };
         }
         KeyCode::Char('e') => {
-            if let Some(t) = app.selected_tunnel() {
+            if app.focus == FocusPane::Sidebar
+                && let Some(SidebarFilter::Host(hid)) = app.sidebar_items.get(app.sidebar_idx)
+                && let Some(host) = app.hosts.iter().find(|h| &h.id == hid)
+            {
+                let form = HostFormState::from_existing(host, &app.hosts);
+                app.modal = ActiveModal::HostForm(form);
+            } else if let Some(t) = app.selected_tunnel() {
                 let form = TunnelFormState::from_existing(&t.config, &app.hosts);
                 app.modal = ActiveModal::TunnelForm(form);
             }
         }
         KeyCode::Char('d') => {
-            if let Some(t) = app.selected_tunnel() {
+            if app.focus == FocusPane::Sidebar
+                && let Some(SidebarFilter::Host(hid)) = app.sidebar_items.get(app.sidebar_idx)
+            {
+                app.modal = ActiveModal::ConfirmDeleteHost {
+                    host_id: hid.clone(),
+                };
+            } else if let Some(t) = app.selected_tunnel() {
                 app.modal = ActiveModal::ConfirmDelete {
                     tunnel_id: t.config.id.clone(),
                 };
@@ -354,7 +428,26 @@ async fn handle_form_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) 
                 field.pop();
             }
         }
-        KeyCode::Char(c) => {
+        KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            match form.build_config(&app.hosts) {
+                Ok(cfg) => {
+                    let tid = cfg.id.clone();
+                    match client.tunnel_upsert(cfg).await {
+                        Ok(_) => {
+                            app.status_banner = Some(format!("Saved tunnel '{tid}'"));
+                            let _ = refresh_state(client, app).await;
+                            return;
+                        }
+                        Err(e) => form.error = Some(e.to_string()),
+                    }
+                }
+                Err(e) => form.error = Some(e),
+            }
+        }
+        KeyCode::Char(c)
+            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
             if let Some(field) = editable_field_mut(&mut form) {
                 field.push(c);
             }
@@ -387,6 +480,109 @@ fn editable_field_mut(form: &mut TunnelFormState) -> Option<&mut String> {
         5 => Some(&mut form.target_host),
         6 => Some(&mut form.target_port),
         7 => Some(&mut form.allow_cidrs),
+        _ => None,
+    }
+}
+
+async fn handle_host_form_key(client: &IpcClient, app: &mut AppState, key: KeyEvent) {
+    let ActiveModal::HostForm(mut form) = std::mem::replace(&mut app.modal, ActiveModal::None)
+    else {
+        return;
+    };
+
+    match key.code {
+        KeyCode::Esc => {
+            return;
+        }
+        KeyCode::Tab | KeyCode::Down => {
+            form.field_idx = (form.field_idx + 1) % HostFormState::FIELD_COUNT;
+        }
+        KeyCode::BackTab | KeyCode::Up => {
+            form.field_idx = form
+                .field_idx
+                .checked_sub(1)
+                .unwrap_or(HostFormState::FIELD_COUNT - 1);
+        }
+        KeyCode::Left => match form.field_idx {
+            4 => form.auth_idx = form.auth_idx.checked_sub(1).unwrap_or(2),
+            7 if !form.jump_options.is_empty() => {
+                form.jump_idx = form
+                    .jump_idx
+                    .checked_sub(1)
+                    .unwrap_or(form.jump_options.len() - 1);
+            }
+            8 => form.policy_idx = form.policy_idx.checked_sub(1).unwrap_or(3),
+            _ => {}
+        },
+        KeyCode::Right => match form.field_idx {
+            4 => form.auth_idx = (form.auth_idx + 1) % 3,
+            7 if !form.jump_options.is_empty() => {
+                form.jump_idx = (form.jump_idx + 1) % form.jump_options.len();
+            }
+            8 => form.policy_idx = (form.policy_idx + 1) % 4,
+            _ => {}
+        },
+        KeyCode::Backspace => {
+            if let Some(field) = editable_host_field_mut(&mut form) {
+                field.pop();
+            }
+        }
+        KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            match form.build_config(&app.hosts) {
+                Ok(cfg) => {
+                    let hid = cfg.id.clone();
+                    match client.host_upsert(cfg).await {
+                        Ok(_) => {
+                            app.status_banner = Some(format!("Saved host '{hid}'"));
+                            let _ = refresh_state(client, app).await;
+                            return;
+                        }
+                        Err(e) => form.error = Some(e.to_string()),
+                    }
+                }
+                Err(e) => form.error = Some(e),
+            }
+        }
+        KeyCode::Char(c)
+            if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
+            if let Some(field) = editable_host_field_mut(&mut form) {
+                field.push(c);
+            }
+        }
+        KeyCode::Enter => match form.build_config(&app.hosts) {
+            Ok(cfg) => {
+                let hid = cfg.id.clone();
+                match client.host_upsert(cfg).await {
+                    Ok(_) => {
+                        app.status_banner = Some(format!("Saved host '{hid}'"));
+                        let _ = refresh_state(client, app).await;
+                        return;
+                    }
+                    Err(e) => form.error = Some(e.to_string()),
+                }
+            }
+            Err(e) => form.error = Some(e),
+        },
+        _ => {}
+    }
+
+    app.modal = ActiveModal::HostForm(form);
+}
+
+fn editable_host_field_mut(form: &mut HostFormState) -> Option<&mut String> {
+    match form.field_idx {
+        0 if !form.is_edit => Some(&mut form.id),
+        1 => Some(&mut form.hostname),
+        2 => Some(&mut form.port),
+        3 => Some(&mut form.username),
+        5 => match form.auth_idx {
+            0 => Some(&mut form.key_path),
+            1 => Some(&mut form.agent_socket),
+            _ => Some(&mut form.password),
+        },
+        6 if form.auth_idx == 0 => Some(&mut form.passphrase),
         _ => None,
     }
 }

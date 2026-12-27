@@ -1,8 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use sshtun_core::{
-    HostConfig, HostKeyChallenge, ReconnectConfig, TunnelConfig, TunnelMode, TunnelState,
-    TunnelStatus,
+    AuthMethod, HostConfig, HostKeyChallenge, HostKeyPolicy, KeepaliveConfig, ReconnectConfig,
+    TunnelConfig, TunnelMode, TunnelState, TunnelStatus,
 };
 use sshtun_ipc::{IpcEvent, LogEntry};
 
@@ -157,7 +157,7 @@ impl TunnelFormState {
         }
         let host = hosts
             .get(self.host_idx)
-            .ok_or_else(|| "No SSH host configured — add a host first via `sshtun host add`".to_string())?;
+            .ok_or_else(|| "No SSH host configured — press 'a' and choose 'Add SSH Host' first".to_string())?;
         let bind = if self.bind_addr.trim().is_empty() {
             "127.0.0.1".to_string()
         } else {
@@ -234,10 +234,268 @@ impl TunnelFormState {
 }
 
 #[derive(Debug, Clone)]
+pub struct HostFormState {
+    pub is_edit: bool,
+    pub field_idx: usize,
+    pub id: String,
+    pub hostname: String,
+    pub port: String,
+    pub username: String,
+    /// 0 = Private Key, 1 = SSH Agent, 2 = Password
+    pub auth_idx: usize,
+    pub key_path: String,
+    pub passphrase: String,
+    pub agent_socket: String,
+    pub password: String,
+    /// Candidate jump host IDs (`None` at index 0 means no ProxyJump).
+    pub jump_options: Vec<Option<String>>,
+    pub jump_idx: usize,
+    /// 0 = accept-new, 1 = interactive, 2 = strict, 3 = insecure-accept-all
+    pub policy_idx: usize,
+    pub error: Option<String>,
+}
+
+impl HostFormState {
+    pub const FIELD_COUNT: usize = 9;
+
+    pub fn new_empty(existing_hosts: &[HostConfig]) -> Self {
+        let default_user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "root".to_string());
+        let mut jump_options = vec![None];
+        for h in existing_hosts {
+            jump_options.push(Some(h.id.clone()));
+        }
+        Self {
+            is_edit: false,
+            field_idx: 0,
+            id: String::new(),
+            hostname: String::new(),
+            port: "22".to_string(),
+            username: default_user,
+            auth_idx: 0,
+            key_path: "~/.ssh/id_ed25519".to_string(),
+            passphrase: String::new(),
+            agent_socket: String::new(),
+            password: String::new(),
+            jump_options,
+            jump_idx: 0,
+            policy_idx: 0,
+            error: None,
+        }
+    }
+
+    pub fn from_existing(host: &HostConfig, all_hosts: &[HostConfig]) -> Self {
+        let (auth_idx, key_path, passphrase, agent_socket, password) = match &host.auth {
+            AuthMethod::PrivateKey {
+                key_path,
+                passphrase,
+            } => (
+                0,
+                key_path.clone(),
+                passphrase.clone().unwrap_or_default(),
+                String::new(),
+                String::new(),
+            ),
+            AuthMethod::Agent { socket_path } => (
+                1,
+                "~/.ssh/id_ed25519".to_string(),
+                String::new(),
+                socket_path.clone().unwrap_or_default(),
+                String::new(),
+            ),
+            AuthMethod::Password { password } => (
+                2,
+                "~/.ssh/id_ed25519".to_string(),
+                String::new(),
+                String::new(),
+                password.clone(),
+            ),
+        };
+
+        let mut jump_options = vec![None];
+        let mut jump_idx = 0;
+        for h in all_hosts {
+            if h.id != host.id && !would_create_jump_cycle(&host.id, &h.id, all_hosts) {
+                if host.proxy_jump.as_deref() == Some(h.id.as_str()) {
+                    jump_idx = jump_options.len();
+                }
+                jump_options.push(Some(h.id.clone()));
+            }
+        }
+
+        let policy_idx = match host.host_key_policy {
+            HostKeyPolicy::AcceptNew => 0,
+            HostKeyPolicy::Interactive => 1,
+            HostKeyPolicy::Strict => 2,
+            HostKeyPolicy::InsecureAcceptAll => 3,
+        };
+
+        Self {
+            is_edit: true,
+            field_idx: 1,
+            id: host.id.clone(),
+            hostname: host.hostname.clone(),
+            port: host.port.to_string(),
+            username: host.username.clone(),
+            auth_idx,
+            key_path,
+            passphrase,
+            agent_socket,
+            password,
+            jump_options,
+            jump_idx,
+            policy_idx,
+            error: None,
+        }
+    }
+
+    pub fn auth_label(&self) -> &'static str {
+        match self.auth_idx {
+            0 => "Private Key",
+            1 => "SSH Agent",
+            _ => "Password",
+        }
+    }
+
+    pub fn policy_label(&self) -> &'static str {
+        match self.policy_idx {
+            0 => "accept-new (TOFU)",
+            1 => "interactive",
+            2 => "strict",
+            _ => "insecure-accept-all",
+        }
+    }
+
+    pub fn jump_label(&self) -> &str {
+        self.jump_options
+            .get(self.jump_idx)
+            .and_then(|o| o.as_deref())
+            .unwrap_or("(none)")
+    }
+
+    pub fn build_config(&self, all_hosts: &[HostConfig]) -> Result<HostConfig, String> {
+        let id = self.id.trim().to_string();
+        if id.is_empty() {
+            return Err("Host ID cannot be empty".into());
+        }
+        let hostname = self.hostname.trim().to_string();
+        if hostname.is_empty() {
+            return Err("Hostname / IP cannot be empty".into());
+        }
+        let port: u16 = self
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "SSH port must be a valid integer (1..65535)".to_string())?;
+        if port == 0 {
+            return Err("SSH port must be between 1 and 65535".into());
+        }
+        let username = self.username.trim().to_string();
+        if username.is_empty() {
+            return Err("Username cannot be empty".into());
+        }
+
+        let auth = match self.auth_idx {
+            0 => {
+                let kp = self.key_path.trim().to_string();
+                if kp.is_empty() {
+                    return Err("Private key path cannot be empty".into());
+                }
+                let pp = if self.passphrase.is_empty() {
+                    None
+                } else {
+                    Some(self.passphrase.clone())
+                };
+                AuthMethod::PrivateKey {
+                    key_path: kp,
+                    passphrase: pp,
+                }
+            }
+            1 => {
+                let sock = self.agent_socket.trim().to_string();
+                AuthMethod::Agent {
+                    socket_path: if sock.is_empty() { None } else { Some(sock) },
+                }
+            }
+            _ => {
+                if self.password.is_empty() {
+                    return Err("Password cannot be empty".into());
+                }
+                AuthMethod::Password {
+                    password: self.password.clone(),
+                }
+            }
+        };
+
+        let proxy_jump = self
+            .jump_options
+            .get(self.jump_idx)
+            .cloned()
+            .flatten();
+        if let Some(ref jump_id) = proxy_jump
+            && (jump_id == &id || would_create_jump_cycle(&id, jump_id, all_hosts))
+        {
+            return Err(format!("ProxyJump via '{jump_id}' would create a cycle"));
+        }
+
+        let host_key_policy = match self.policy_idx {
+            1 => HostKeyPolicy::Interactive,
+            2 => HostKeyPolicy::Strict,
+            3 => HostKeyPolicy::InsecureAcceptAll,
+            _ => HostKeyPolicy::AcceptNew,
+        };
+
+        let existing = all_hosts.iter().find(|h| h.id == id);
+        let cfg = HostConfig {
+            id: id.clone(),
+            name: existing
+                .map(|h| h.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or(id),
+            hostname,
+            port,
+            username,
+            auth,
+            proxy_jump,
+            host_key_policy,
+            known_hosts_path: existing.and_then(|h| h.known_hosts_path.clone()),
+            keepalive: existing
+                .map(|h| h.keepalive.clone())
+                .unwrap_or_else(KeepaliveConfig::default),
+            connect_timeout_secs: existing.map(|h| h.connect_timeout_secs).unwrap_or(15),
+            tags: existing.map(|h| h.tags.clone()).unwrap_or_default(),
+        };
+        cfg.validate().map_err(|e| e.to_string())?;
+        Ok(cfg)
+    }
+}
+
+fn would_create_jump_cycle(host_id: &str, candidate_jump: &str, hosts: &[HostConfig]) -> bool {
+    let mut visited = HashSet::new();
+    visited.insert(host_id);
+    let mut cur = Some(candidate_jump);
+    while let Some(id) = cur {
+        if !visited.insert(id) {
+            return true;
+        }
+        cur = hosts
+            .iter()
+            .find(|h| h.id == id)
+            .and_then(|h| h.proxy_jump.as_deref());
+    }
+    false
+}
+
+#[derive(Debug, Clone)]
 pub enum ActiveModal {
     None,
     Help,
+    /// Selector modal opened by pressing `a`: 0 = Add SSH Host, 1 = Add Tunnel.
+    AddChoice { selected: usize },
     ConfirmDelete { tunnel_id: String },
+    ConfirmDeleteHost { host_id: String },
+    HostForm(HostFormState),
     TunnelForm(TunnelFormState),
     HostKeyChallenge(HostKeyChallenge),
 }
