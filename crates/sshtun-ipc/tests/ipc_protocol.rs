@@ -75,7 +75,13 @@ async fn windows_listener_enforces_sddl_and_accepts_client() {
     let sid = sshtun_ipc::transport::current_windows_user_sid().unwrap();
     assert!(sddl.starts_with("D:P"));
     assert!(sddl.contains(";;;SY)"));
-    assert!(sddl.contains(&format!(";;;{sid})")));
+    let has_user_ace = sddl.contains(&format!(";;;{sid})"))
+        || (sid.ends_with("-500") && sddl.contains(";;;LA)"))
+        || (sid == "S-1-5-18" && sddl.contains(";;;SY)"));
+    assert!(
+        has_user_ace,
+        "expected current user SID '{sid}' (or LA alias for RID-500) in SDDL: {sddl}"
+    );
 
     let accept_task = tokio::spawn(async move { listener.accept().await });
     let _client = sshtun_ipc::transport::connect(&pipe).await.unwrap();

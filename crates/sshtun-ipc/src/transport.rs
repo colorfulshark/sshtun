@@ -660,9 +660,12 @@ mod windows_impl {
                 actual_sddl.contains(";;;SY)"),
                 "expected SYSTEM ACE in SDDL, got '{actual_sddl}'"
             );
+            let has_user_ace = actual_sddl.contains(&format!(";;;{sid})"))
+                || (sid.ends_with("-500") && actual_sddl.contains(";;;LA)"))
+                || (sid == "S-1-5-18" && actual_sddl.contains(";;;SY)"));
             assert!(
-                actual_sddl.contains(&format!(";;;{sid})")),
-                "expected current user SID '{sid}' ACE in SDDL, got '{actual_sddl}'"
+                has_user_ace,
+                "expected current user SID '{sid}' (or LA alias for RID-500) ACE in SDDL, got '{actual_sddl}'"
             );
             // Must NOT grant access to Everyone (WD), Authenticated Users (AU), or Builtin Users (BU).
             for forbidden in [";;;WD)", ";;;AU)", ";;;BU)"] {

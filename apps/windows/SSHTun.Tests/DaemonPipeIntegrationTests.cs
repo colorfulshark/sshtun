@@ -44,7 +44,12 @@ public class DaemonPipeIntegrationTests
             var userSid = WindowsUserSid.GetCurrentUserSid();
             Assert.StartsWith("D:P", sddl);
             Assert.Contains(";;;SY)", sddl);
-            Assert.Contains($";;;{userSid})", sddl);
+            // ConvertSecurityDescriptorToStringSecurityDescriptorW canonicalizes built-in local
+            // Administrator (RID -500, e.g. GitHub Actions runneradmin) to the "LA" SDDL alias.
+            var hasUserAce = sddl.Contains($";;;{userSid})", StringComparison.Ordinal)
+                || (userSid.EndsWith("-500", StringComparison.Ordinal) && sddl.Contains(";;;LA)", StringComparison.Ordinal))
+                || (string.Equals(userSid, "S-1-5-18", StringComparison.Ordinal) && sddl.Contains(";;;SY)", StringComparison.Ordinal));
+            Assert.True(hasUserAce, $"Expected current user SID '{userSid}' (or LA alias) in SDDL: {sddl}");
             Assert.DoesNotContain(";;;WD)", sddl);
             Assert.DoesNotContain(";;;AU)", sddl);
             Assert.DoesNotContain(";;;BU)", sddl);
