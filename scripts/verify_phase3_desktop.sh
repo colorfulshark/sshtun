@@ -5,8 +5,15 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${SSHTUN_VERSION:-0.1.0}"
 BUILDER_IMAGE="sshtun-gtk4-builder:latest"
 
-DEB_CORE="${ROOT_DIR}/dist/sshtun_${VERSION}_amd64.deb"
-DEB_DESKTOP="${ROOT_DIR}/dist/sshtun-desktop_${VERSION}_amd64.deb"
+HOST_ARCH="${SSHTUN_ARCH:-$(uname -m)}"
+case "${HOST_ARCH}" in
+    x86_64|amd64) DEB_ARCH="amd64" ;;
+    aarch64|arm64) DEB_ARCH="arm64" ;;
+    *) echo "error: unsupported arch '${HOST_ARCH}'" >&2; exit 1 ;;
+esac
+
+DEB_CORE="${ROOT_DIR}/dist/sshtun_${VERSION}_${DEB_ARCH}.deb"
+DEB_DESKTOP="${ROOT_DIR}/dist/sshtun-desktop_${VERSION}_${DEB_ARCH}.deb"
 
 if [[ ! -f "${DEB_CORE}" ]]; then
     echo "error: missing ${DEB_CORE} (run scripts/build_phase2_packages.sh first)" >&2
@@ -19,6 +26,8 @@ fi
 
 echo "==> Running clean container install + Wayland (Weston) + X11 (Xvfb) + D-Bus ksni verification..."
 docker run --rm \
+    -e SSHTUN_VERSION="${VERSION}" \
+    -e SSHTUN_DEB_ARCH="${DEB_ARCH}" \
     -v "${ROOT_DIR}/dist:/dist:ro" \
     -v "${ROOT_DIR}/packaging:/packaging:ro" \
     "${BUILDER_IMAGE}" \
@@ -26,8 +35,8 @@ docker run --rm \
         set -euo pipefail
 
         echo "--> 1. Installing sshtun and sshtun-desktop .deb packages..."
-        dpkg -i /dist/sshtun_0.1.0_amd64.deb /dist/sshtun-desktop_0.1.0_amd64.deb
-        dpkg-deb -I /dist/sshtun-desktop_0.1.0_amd64.deb | grep -E "Package:|Version:|Depends:"
+        dpkg -i "/dist/sshtun_${SSHTUN_VERSION}_${SSHTUN_DEB_ARCH}.deb" "/dist/sshtun-desktop_${SSHTUN_VERSION}_${SSHTUN_DEB_ARCH}.deb"
+        dpkg-deb -I "/dist/sshtun-desktop_${SSHTUN_VERSION}_${SSHTUN_DEB_ARCH}.deb" | grep -E "Package:|Version:|Depends:"
         test -x /usr/bin/sshtun
         test -x /usr/bin/sshtun-desktop
         test -f /usr/share/applications/io.github.sshtun.SSHTun.desktop

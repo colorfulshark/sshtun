@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  schema-and-packaging-lint:
+    name: Schema Parity & Packaging Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Python YAML validator
+        run: python3 -m pip install --break-system-packages pyyaml || sudo apt-get update && sudo apt-get install -y python3-yaml
+      - name: Export IPC JSON Schema and verify 3-way parity
+        run: |
+          cargo run --locked -p sshtun-cli -- schema --out /tmp/ipc-schema.json
+          diff -u /tmp/ipc-schema.json crates/sshtun-ipc/schema/ipc-schema.json
+          diff -u /tmp/ipc-schema.json apps/windows/Schema/ipc-schema.json
+          diff -u /tmp/ipc-schema.json apps/macos/Schema/ipc-schema.json
+      - name: Validate workflows, packaging configs, and metadata
+        run: python3 scripts/verify_phase5_release_pipeline.py
+
+  rust-core-and-server:
+    name: Rust Core, Daemon, CLI/TUI & Phase 1 Docker E2E
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (strict, headless server crates)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit & integration tests
+        run: cargo test --locked
+      - name: Real PTY wizard + TUI verification
+        run: |
+          cargo build --locked -p sshtun-cli
+          python3 tests/phase2_pty_test.py ./target/debug/sshtun
+      - name: Phase 1 multi-container Docker E2E (L-R, R-L, -D, -R, ProxyJump, ACL)
+        run: bash scripts/run_phase1_e2e.sh
+
+  linux-desktop:
+    name: Linux Desktop GTK4 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install GTK4, libadwaita, Xvfb, Weston & desktop validators
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev libadwaita-1-dev libdbus-1-dev \
+            xvfb weston dbus-daemon dbus-x11 adwaita-icon-theme \
+            desktop-file-utils appstream
+      - name: Clippy, unit tests & metadata validation
+        run: |
+          cargo clippy -p sshtun-gui-linux --all-targets -- -D warnings
+          cargo test --locked -p sshtun-gui-linux
+          desktop-file-validate packaging/linux-desktop/io.github.sshtun.SSHTun.desktop
+          appstreamcli validate --no-net packaging/linux-desktop/io.github.sshtun.SSHTun.metainfo.xml
+      - name: Build CLI + Desktop and run X11 & Wayland headless smoke tests
+        run: |
+          cargo build --locked -p sshtun-cli -p sshtun-gui-linux
+          TMPDIR="$(mktemp -d)"
+          SOCK="${TMPDIR}/sshtun.sock"
+          ./target/debug/sshtun daemon --socket "${SOCK}" --config "${TMPDIR}/config.toml" --audit-log "${TMPDIR}/audit.jsonl" >/tmp/daemon.log 2>&1 &
+          DPID=$!
+          trap "kill ${DPID} 2>/dev/null || true" EXIT
+          for _ in $(seq 1 40); do [ -S "${SOCK}" ] && break; sleep 0.1; done
+          ./target/debug/sshtun --socket "${SOCK}" host add ci-jump --addr 203.0.113.10:22 --user ops --agent
+          ./target/debug/sshtun --socket "${SOCK}" tunnel add ci-lr --host ci-jump --mode l-r --local 127.0.0.1:15432 --remote 10.0.1.5:5432
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          XPID=$!
+          sleep 0.5
+          dbus-run-session -- env DISPLAY=:99 GDK_BACKEND=x11 GSK_RENDERER=cairo \
+            ./target/debug/sshtun-desktop --socket "${SOCK}" --smoke-test
+          kill "${XPID}" 2>/dev/null || true
+          ./target/debug/sshtun --socket "${SOCK}" --json ping | grep -q '"ok": true'
+
+  macos-universal2:
+    name: macOS Universal2 (SwiftUI + AppKit)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Universal2 SSHTun.app, .dmg & .pkg
+        run: bash scripts/build_phase4_macos.sh 0.1.0
+      - name: Run full macOS verification suite (Rust + XCTest + smoke-test + DMG/PKG)
+        run: bash scripts/verify_phase4_macos.sh 0.1.0
+
+  windows-native:
+    name: Windows WinUI 3 NativeAOT (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            arch: arm64
+            rust_target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install WiX Toolset v4 & NASM
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.*
+          if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
+            choco install nasm -y --no-progress
+          }
+      - name: Build Windows NativeAOT app & WiX v4 MSI
+        shell: pwsh
+        run: pwsh -File scripts/build_phase4_windows.ps1 -Arch ${{ matrix.arch }} -Version 0.1.0
+      - name: Run Windows verification suite (Rust + xUnit + MSI check)
+        shell: pwsh
+        run: |
+          cargo test --locked --workspace --exclude sshtun-gui-linux
+          dotnet test apps/windows/SSHTun.Tests/SSHTun.Tests.csproj -c Release
+          Test-Path "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi"

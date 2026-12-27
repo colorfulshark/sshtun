@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.1.0}"
+VERSION="${1:-${SSHTUN_VERSION:-0.1.0}}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIST_DIR="${REPO_ROOT}/dist"
+DIST_DIR="${SSHTUN_DIST_DIR:-${REPO_ROOT}/dist}"
 APP_BUNDLE="${DIST_DIR}/SSHTun.app"
 DMG_PATH="${DIST_DIR}/sshtun-${VERSION}-macos-universal2.dmg"
 PKG_PATH="${DIST_DIR}/sshtun-${VERSION}-macos-universal2.pkg"
+CLI_TARBALL="${DIST_DIR}/sshtun-${VERSION}-universal-apple-darwin.tar.gz"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+INSTALLER_IDENTITY="${MACOS_INSTALLER_IDENTITY:-}"
+REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
+SKIP_NOTARIZE="${SKIP_NOTARIZE:-0}"
 
 cd "${REPO_ROOT}"
 mkdir -p "${DIST_DIR}"
 
-echo "==> [1/6] Ensuring Rust Darwin targets (aarch64-apple-darwin + x86_64-apple-darwin)..."
+if [[ "${REQUIRE_SIGNING}" == "1" ]]; then
+    if [[ "${SIGN_IDENTITY}" == "-" || -z "${SIGN_IDENTITY}" ]]; then
+        echo "error: REQUIRE_SIGNING=1 requires MACOS_SIGN_IDENTITY (Developer ID Application)" >&2
+        exit 1
+    fi
+    if [[ -z "${INSTALLER_IDENTITY}" ]]; then
+        echo "error: REQUIRE_SIGNING=1 requires MACOS_INSTALLER_IDENTITY (Developer ID Installer)" >&2
+        exit 1
+    fi
+fi
+
+echo "==> [1/7] Ensuring Rust Darwin targets (aarch64-apple-darwin + x86_64-apple-darwin)..."
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 
-echo "==> [2/6] Building Rust sshtun Universal2 (arm64 + x86_64) release binary..."
-cargo build --release --package sshtun-cli --target aarch64-apple-darwin
-cargo build --release --package sshtun-cli --target x86_64-apple-darwin
+echo "==> [2/7] Building Rust sshtun Universal2 (arm64 + x86_64) release binary..."
+cargo build --release --locked --package sshtun-cli --target aarch64-apple-darwin
+cargo build --release --locked --package sshtun-cli --target x86_64-apple-darwin
 
 UNIVERSAL_CLI="${DIST_DIR}/sshtun-universal2"
 lipo -create \
@@ -27,11 +42,11 @@ lipo -create \
 chmod +x "${UNIVERSAL_CLI}"
 lipo -info "${UNIVERSAL_CLI}"
 
-echo "==> [3/6] Exporting IPC JSON Schema (single source of truth)..."
+echo "==> [3/7] Exporting IPC JSON Schema (single source of truth)..."
 mkdir -p "${REPO_ROOT}/apps/macos/Schema"
 "${UNIVERSAL_CLI}" schema --out "${REPO_ROOT}/apps/macos/Schema/ipc-schema.json"
 
-echo "==> [4/6] Building SwiftUI + AppKit SSHTunApp Universal2 (arm64 + x86_64)..."
+echo "==> [4/7] Building SwiftUI + AppKit SSHTunApp Universal2 (arm64 + x86_64)..."
 swift build --package-path "${REPO_ROOT}/apps/macos" -c release --arch arm64 --arch x86_64 --product SSHTunApp
 SWIFT_UNIVERSAL_BIN=""
 for candidate in \
@@ -56,7 +71,7 @@ if [[ "${SWIFT_LIPO}" != *"arm64"* || "${SWIFT_LIPO}" != *"x86_64"* ]]; then
     exit 1
 fi
 
-echo "==> [5/6] Assembling ${APP_BUNDLE} and signing..."
+echo "==> [5/7] Assembling ${APP_BUNDLE} and signing (identity=${SIGN_IDENTITY})..."
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
@@ -83,11 +98,16 @@ else
 fi
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 
-echo "==> [6/6] Packaging Universal2 .dmg and .pkg installers..."
+# Export standalone Universal2 CLI tarball (using signed binary)
+CLI_STAGE="$(mktemp -d /tmp/sshtun-cli-stage.XXXXXX)"
+DMG_STAGE="$(mktemp -d /tmp/sshtun-dmg-stage.XXXXXX)"
+trap 'rm -rf "${CLI_STAGE}" "${DMG_STAGE}"' EXIT
+cp "${APP_BUNDLE}/Contents/MacOS/sshtun" "${CLI_STAGE}/sshtun"
+tar -C "${CLI_STAGE}" -czf "${CLI_TARBALL}" sshtun
+
+echo "==> [6/7] Packaging Universal2 .dmg and .pkg installers..."
 rm -f "${DMG_PATH}" "${PKG_PATH}"
 
-DMG_STAGE="$(mktemp -d /tmp/sshtun-dmg-stage.XXXXXX)"
-trap 'rm -rf "${DMG_STAGE}"' EXIT
 cp -R "${APP_BUNDLE}" "${DMG_STAGE}/SSHTun.app"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
@@ -109,6 +129,11 @@ else
         "${DMG_PATH}" >/dev/null
 fi
 
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+    codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
+    codesign --verify --verbose=2 "${DMG_PATH}"
+fi
+
 chmod +x "${REPO_ROOT}/packaging/macos/pkg-scripts/postinstall"
 PKG_ARGS=(
     --component "${APP_BUNDLE}"
@@ -117,12 +142,53 @@ PKG_ARGS=(
     --identifier io.github.sshtun.SSHTun
     --version "${VERSION}"
 )
-if [[ -n "${MACOS_INSTALLER_IDENTITY:-}" ]]; then
-    PKG_ARGS+=(--sign "${MACOS_INSTALLER_IDENTITY}")
+if [[ -n "${INSTALLER_IDENTITY}" ]]; then
+    PKG_ARGS+=(--sign "${INSTALLER_IDENTITY}" --timestamp)
 fi
 pkgbuild "${PKG_ARGS[@]}" "${PKG_PATH}" >/dev/null
 
+echo "==> [7/7] Apple Notarization & Stapling check..."
+notarize_and_staple() {
+    local artifact="$1"
+    if [[ -n "${APPLE_API_KEY_PATH:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER_ID:-}" ]]; then
+        echo "  Submitting ${artifact} to Apple notarytool (App Store Connect API Key)..."
+        xcrun notarytool submit "${artifact}" \
+            --key "${APPLE_API_KEY_PATH}" \
+            --key-id "${APPLE_API_KEY_ID}" \
+            --issuer "${APPLE_API_ISSUER_ID}" \
+            --wait
+    elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+        echo "  Submitting ${artifact} to Apple notarytool (Apple ID)..."
+        xcrun notarytool submit "${artifact}" \
+            --apple-id "${APPLE_ID}" \
+            --password "${APPLE_APP_SPECIFIC_PASSWORD}" \
+            --team-id "${APPLE_TEAM_ID}" \
+            --wait
+    else
+        return 1
+    fi
+    xcrun stapler staple "${artifact}"
+    xcrun stapler validate "${artifact}"
+    return 0
+}
+
+if [[ "${SKIP_NOTARIZE}" != "1" && "${SIGN_IDENTITY}" != "-" ]]; then
+    if notarize_and_staple "${DMG_PATH}"; then
+        echo "  [OK] DMG notarized & stapled"
+        notarize_and_staple "${PKG_PATH}"
+        echo "  [OK] PKG notarized & stapled"
+        spctl --assess --type execute --verbose=4 "${APP_BUNDLE}" || true
+    elif [[ "${REQUIRE_SIGNING}" == "1" ]]; then
+        echo "error: REQUIRE_SIGNING=1 but Apple notarization credentials are not configured" >&2
+        exit 1
+    else
+        echo "  [INFO] Developer ID signed; skipping notarization (no APPLE_API_KEY_* or APPLE_ID credentials set)"
+    fi
+else
+    echo "  [INFO] Ad-hoc signed build; skipping Apple notarization"
+fi
+
 echo ""
 echo "Build complete!"
-ls -lh "${UNIVERSAL_CLI}" "${DMG_PATH}" "${PKG_PATH}"
+ls -lh "${UNIVERSAL_CLI}" "${CLI_TARBALL}" "${DMG_PATH}" "${PKG_PATH}"
 du -sh "${APP_BUNDLE}"

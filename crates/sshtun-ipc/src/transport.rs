@@ -285,11 +285,12 @@ mod unix_impl {
         use std::os::unix::fs::PermissionsExt;
 
         use super::*;
-        use crate::transport::{PeerAuthPolicy, default_daemon_endpoint};
+        use crate::transport::PeerAuthPolicy;
 
         #[cfg(target_os = "macos")]
         #[test]
         fn default_endpoint_uses_macos_application_support() {
+            use crate::transport::default_daemon_endpoint;
             if std::env::var("SSHTUN_SOCKET").is_err() {
                 let ep = default_daemon_endpoint();
                 assert!(

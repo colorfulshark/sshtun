@@ -52,6 +52,9 @@
     "probe_port_result": {
       "$ref": "#/$defs/ProbePortResult"
     },
+    "reload_config_result": {
+      "$ref": "#/$defs/ReloadSummary"
+    },
     "request": {
       "$ref": "#/$defs/RpcRequest"
     },
@@ -119,6 +122,7 @@
     "apply_toml_params",
     "apply_toml_result",
     "export_toml_result",
+    "reload_config_result",
     "respond_challenge_params",
     "respond_challenge_result",
     "subscribe_events_params",
@@ -835,6 +839,47 @@
           "minimum": 0
         }
       }
+    },
+    "ReloadSummary": {
+      "description": "Summary of a validated smooth-diff TOML hot reload.",
+      "type": "object",
+      "properties": {
+        "hosts_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tunnels_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tunnels_restarted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tunnels_started": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tunnels_stopped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "hosts_count",
+        "tunnels_count",
+        "tunnels_started",
+        "tunnels_restarted",
+        "tunnels_stopped"
+      ]
     },
     "RespondChallengeParams": {
       "type": "object",

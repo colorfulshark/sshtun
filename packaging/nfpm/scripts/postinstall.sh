@@ -25,4 +25,8 @@ fi
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+    # On package upgrade, smoothly restart sshtun.service only if it is already running.
+    if systemctl is-active --quiet sshtun.service 2>/dev/null; then
+        systemctl try-restart sshtun.service >/dev/null 2>&1 || true
+    fi
 fi
