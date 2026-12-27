@@ -115,7 +115,13 @@ jobs:
       - name: Build Universal2 SSHTun.app, .dmg & .pkg
         run: bash scripts/build_phase4_macos.sh 0.1.0
       - name: Run full macOS verification suite (Rust + XCTest + smoke-test + DMG/PKG)
-        run: bash scripts/verify_phase4_macos.sh 0.1.0
+        run: |
+          set -o pipefail
+          if ! bash scripts/verify_phase4_macos.sh 0.1.0 2>&1 | tee /tmp/macos-verify.log; then
+            SUMMARY="$(tail -n 25 /tmp/macos-verify.log | tr '\n' ' ' | sed 's/  */ /g')"
+            echo "::error::macOS verification failed: ${SUMMARY}"
+            exit 1
+          fi
 
   windows-native:
     name: Windows WinUI 3 NativeAOT (${{ matrix.arch }})

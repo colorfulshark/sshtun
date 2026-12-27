@@ -11,6 +11,8 @@ public final class PowerAndNetworkMonitor: @unchecked Sendable {
     private let debounceInterval: TimeInterval
     private let callback: ReconnectCallback
     private let queue = DispatchQueue(label: "io.github.sshtun.power-network-monitor")
+    private let queueKey = DispatchSpecificKey<UInt8>()
+    private let observerLock = NSLock()
 
     private var pathMonitor: NWPathMonitor?
     private var lastPathKey: String?
@@ -22,6 +24,7 @@ public final class PowerAndNetworkMonitor: @unchecked Sendable {
     public init(debounceInterval: TimeInterval = 0.8, onTriggerReconnect: @escaping ReconnectCallback) {
         self.debounceInterval = max(0.05, debounceInterval)
         self.callback = onTriggerReconnect
+        self.queue.setSpecific(key: queueKey, value: 1)
     }
 
     deinit {
@@ -29,8 +32,8 @@ public final class PowerAndNetworkMonitor: @unchecked Sendable {
     }
 
     public func start() {
-        queue.sync {
-            guard !started else { return }
+        let alreadyStarted: Bool = runOnQueueSync {
+            if started { return true }
             started = true
 
             let monitor = NWPathMonitor()
@@ -46,10 +49,12 @@ public final class PowerAndNetworkMonitor: @unchecked Sendable {
             }
             monitor.start(queue: queue)
             pathMonitor = monitor
+            return false
         }
+        if alreadyStarted { return }
 
         let nc = NSWorkspace.shared.notificationCenter
-        wakeObserver = nc.addObserver(
+        let wake = nc.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: nil
@@ -57,31 +62,48 @@ public final class PowerAndNetworkMonitor: @unchecked Sendable {
             self?.scheduleTrigger(reason: "macos_workspace_did_wake")
         }
 
-        sleepObserver = nc.addObserver(
+        let sleep = nc.addObserver(
             forName: NSWorkspace.willSleepNotification,
             object: nil,
             queue: nil
         ) { _ in
             // Intentionally noted; immediate reconnect fires on didWakeNotification.
         }
+
+        observerLock.withLock {
+            self.wakeObserver = wake
+            self.sleepObserver = sleep
+        }
     }
 
     public func stop() {
-        if let wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        let (wake, sleep): (NSObjectProtocol?, NSObjectProtocol?) = observerLock.withLock {
+            let w = self.wakeObserver
+            let s = self.sleepObserver
             self.wakeObserver = nil
-        }
-        if let sleepObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver)
             self.sleepObserver = nil
+            return (w, s)
         }
-        queue.sync {
+        if let wake {
+            NSWorkspace.shared.notificationCenter.removeObserver(wake)
+        }
+        if let sleep {
+            NSWorkspace.shared.notificationCenter.removeObserver(sleep)
+        }
+        runOnQueueSync {
             pendingWorkItem?.cancel()
             pendingWorkItem = nil
             pathMonitor?.cancel()
             pathMonitor = nil
             started = false
         }
+    }
+
+    private func runOnQueueSync<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            return body()
+        }
+        return queue.sync(execute: body)
     }
 
     /// Manually notify a wake/network event (used by tests and `--smoke-test`).
