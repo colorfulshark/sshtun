@@ -23,7 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install Python YAML validator
-        run: python3 -m pip install --break-system-packages pyyaml || sudo apt-get update && sudo apt-get install -y python3-yaml
+        run: python3 -m pip install --break-system-packages pyyaml || (sudo apt-get update && sudo apt-get install -y python3-yaml)
       - name: Export IPC JSON Schema and verify 3-way parity
         run: |
           cargo run --locked -p sshtun-cli -- schema --out /tmp/ipc-schema.json
@@ -53,6 +53,35 @@ jobs:
       - name: Phase 1 multi-container Docker E2E (L-R, R-L, -D, -R, ProxyJump, ACL)
         run: bash scripts/run_phase1_e2e.sh
 
+  linux-server-packages:
+    name: Linux Server Packages (Static musl x86_64 + arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Install nFPM
+        run: |
+          curl -sSL https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_amd64.deb -o /tmp/nfpm.deb
+          sudo dpkg -i /tmp/nfpm.deb
+      - name: Build static musl x86_64 & arm64 (.deb, .rpm, .tar.gz)
+        env:
+          SSHTUN_VERSION: '0.1.0'
+          SSHTUN_DIST_DIR: ${{ github.workspace }}/dist-linux-server
+        run: bash scripts/build_phase2_packages.sh
+      - name: Upload Linux Server installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sshtun-linux-server
+          path: |
+            dist-linux-server/*.deb
+            dist-linux-server/*.rpm
+            dist-linux-server/*.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
   linux-desktop:
     name: Linux Desktop GTK4 (${{ matrix.arch }})
     strategy:
@@ -61,8 +90,10 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
+            nfpm_pkg_arch: amd64
           - runner: ubuntu-24.04-arm
             arch: arm64
+            nfpm_pkg_arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -70,22 +101,25 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install GTK4, libadwaita, Xvfb, Weston & desktop validators
+      - name: Install GTK4, libadwaita, Xvfb, Weston, nFPM & desktop validators
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libgtk-4-dev libadwaita-1-dev libdbus-1-dev \
             xvfb weston dbus-daemon dbus-x11 adwaita-icon-theme \
             desktop-file-utils appstream
-      - name: Clippy, unit tests & metadata validation
+          curl -sSL "https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_${{ matrix.nfpm_pkg_arch }}.deb" -o /tmp/nfpm.deb
+          sudo dpkg -i /tmp/nfpm.deb
+      - name: Clippy, unit tests, release build & nFPM packages (.deb & .rpm)
+        env:
+          SSHTUN_VERSION: '0.1.0'
+          SSHTUN_ARCH: ${{ matrix.arch }}
+          SSHTUN_USE_DOCKER: '0'
+          SSHTUN_DIST_DIR: ${{ github.workspace }}/dist-linux-desktop-${{ matrix.arch }}
+        run: bash scripts/build_phase3_desktop.sh
+      - name: Run X11 headless smoke test against live sshtun daemon
         run: |
-          cargo clippy -p sshtun-gui-linux --all-targets -- -D warnings
-          cargo test --locked -p sshtun-gui-linux
-          desktop-file-validate packaging/linux-desktop/io.github.sshtun.SSHTun.desktop
-          appstreamcli validate --no-net packaging/linux-desktop/io.github.sshtun.SSHTun.metainfo.xml
-      - name: Build CLI + Desktop and run X11 & Wayland headless smoke tests
-        run: |
-          cargo build --locked -p sshtun-cli -p sshtun-gui-linux
+          cargo build --locked -p sshtun-cli
           TMPDIR="$(mktemp -d)"
           SOCK="${TMPDIR}/sshtun.sock"
           ./target/debug/sshtun daemon --socket "${SOCK}" --config "${TMPDIR}/config.toml" --audit-log "${TMPDIR}/audit.jsonl" >/tmp/daemon.log 2>&1 &
@@ -98,9 +132,18 @@ jobs:
           XPID=$!
           sleep 0.5
           dbus-run-session -- env DISPLAY=:99 GDK_BACKEND=x11 GSK_RENDERER=cairo \
-            ./target/debug/sshtun-desktop --socket "${SOCK}" --smoke-test
+            ./target/release/sshtun-desktop --socket "${SOCK}" --smoke-test
           kill "${XPID}" 2>/dev/null || true
           ./target/debug/sshtun --socket "${SOCK}" --json ping | grep -q '"ok": true'
+      - name: Upload Linux Desktop installer artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: sshtun-linux-desktop-${{ matrix.arch }}
+          path: |
+            dist-linux-desktop-${{ matrix.arch }}/*.deb
+            dist-linux-desktop-${{ matrix.arch }}/*.rpm
+          retention-days: 14
+          if-no-files-found: error
 
   macos-universal2:
     name: macOS Universal2 (SwiftUI + AppKit)
@@ -122,6 +165,16 @@ jobs:
             echo "::error::macOS verification failed: ${SUMMARY}"
             exit 1
           fi
+      - name: Upload macOS Universal2 installer artifacts (.dmg, .pkg, CLI .tar.gz)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sshtun-macos-universal2
+          path: |
+            dist/sshtun-0.1.0-macos-universal2.dmg
+            dist/sshtun-0.1.0-macos-universal2.pkg
+            dist/sshtun-0.1.0-universal-apple-darwin.tar.gz
+          retention-days: 14
+          if-no-files-found: error
 
   windows-native:
     name: Windows WinUI 3 NativeAOT (${{ matrix.arch }})
@@ -157,9 +210,16 @@ jobs:
           if ($nasmDir) {
             $nasmDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
-      - name: Build Windows NativeAOT app & WiX v5 MSI
+      - name: Build Windows NativeAOT app, WiX v5 MSI, MSIX & CLI zip
         shell: pwsh
-        run: pwsh -File scripts/build_phase4_windows.ps1 -Arch ${{ matrix.arch }} -Version 0.1.0
+        run: |
+          $out = pwsh -File scripts/build_phase4_windows.ps1 -Arch ${{ matrix.arch }} -Version 0.1.0 -BuildMsix 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($out | Select-Object -Last 20) -join " | "
+            Write-Host "::error::Windows build (${{ matrix.arch }}) failed: $tail"
+            exit $LASTEXITCODE
+          }
       - name: Run Rust workspace tests (Windows ${{ matrix.arch }})
         shell: pwsh
         run: |
@@ -182,12 +242,52 @@ jobs:
             if ($summary) { Write-Host "::error::$summary" }
             exit $LASTEXITCODE
           }
-      - name: Verify WiX v5 MSI artifact
+      - name: Verify WiX v5 MSI & MSIX artifacts
         shell: pwsh
         run: |
-          $msi = "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi"
-          if (-not (Test-Path $msi)) {
-            Write-Host "::error::Expected MSI artifact not found at $msi"
-            exit 1
+          foreach ($f in @("dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi", "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msix", "dist/sshtun-0.1.0-windows-${{ matrix.arch }}.zip")) {
+            if (-not (Test-Path $f)) {
+              Write-Host "::error::Expected Windows artifact not found at $f"
+              exit 1
+            }
+            Get-Item $f | Format-List FullName, Length
           }
-          Get-Item $msi | Format-List FullName, Length
+      - name: Upload Windows installer artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: sshtun-windows-${{ matrix.arch }}
+          path: |
+            dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msi
+            dist/sshtun-0.1.0-windows-${{ matrix.arch }}.msix
+            dist/sshtun-0.1.0-windows-${{ matrix.arch }}.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  ci-packages-bundle:
+    name: Consolidate All-Platforms CI Installers & SHA256SUMS
+    needs: [linux-server-packages, linux-desktop, macos-universal2, windows-native]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all platform installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ci-bundle
+          pattern: sshtun-*
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt & verify checksums
+        run: |
+          python3 scripts/generate_release_notes.py \
+            --version 0.1.0 \
+            --assets-dir ci-bundle \
+            --out-sums ci-bundle/SHA256SUMS.txt \
+            --out-notes ci-bundle/RELEASE_NOTES.md
+          (cd ci-bundle && sha256sum -c SHA256SUMS.txt)
+          ls -lh ci-bundle/
+      - name: Upload consolidated all-platforms installer bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: sshtun-all-platforms-installers
+          path: ci-bundle/*
+          retention-days: 14
+          if-no-files-found: error

@@ -163,8 +163,8 @@ try {
         $ManifestSrc = Get-Content (Join-Path $RepoRoot "packaging\windows\Package.appxmanifest") -Raw
         $MsixVer = if ($Version -match '^\d+\.\d+\.\d+$') { "$Version.0" } else { $Version }
         $ManifestUpdated = $ManifestSrc `
-            -replace 'Version="[^"]+"', "Version=`"$MsixVer`"" `
-            -replace 'ProcessorArchitecture="[^"]+"', "ProcessorArchitecture=`"$Arch`""
+            -creplace 'Version="[^"]+"', "Version=`"$MsixVer`"" `
+            -creplace 'ProcessorArchitecture="[^"]+"', "ProcessorArchitecture=`"$Arch`""
         Set-Content -Path (Join-Path $MsixStage "AppxManifest.xml") -Value $ManifestUpdated -Encoding UTF8
 
         $MsixOut = Join-Path $DistDir "sshtun-$Version-windows-$Arch.msix"
